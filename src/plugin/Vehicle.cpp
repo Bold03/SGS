@@ -16,6 +16,10 @@ namespace {
 
 constexpr double kArrivalMeters = 0.35;
 constexpr double kTurnRateDegPerSec = 90.0;
+// Ground vehicles slow down for the final parking manoeuvre. At this speed the
+// aligned approach has enough time to finish turning before the vehicle stops.
+constexpr float kParkingSpeed = 2.5f;
+constexpr double kParkingSlowZone = 2.0;
 
 bool isMoving(VehicleState state) {
     return state == VehicleState::Ambient || state == VehicleState::ToBase ||
@@ -162,6 +166,15 @@ void Vehicle::moveAlongPath(float dt) {
     }
 
     double remaining = static_cast<double>(speed_) * static_cast<double>(dt);
+    if ((state_ == VehicleState::Dispatch || state_ == VehicleState::ToBase ||
+         state_ == VehicleState::Return) &&
+        remainingPathMeters() <=
+            static_cast<double>(config_.approachDistance) + kParkingSlowZone) {
+        remaining = std::min(
+            remaining,
+            static_cast<double>(std::min(speed_, kParkingSpeed)) *
+                static_cast<double>(dt));
+    }
     int guard = 0;
     while (remaining > 1e-6 && guard++ < 128) {
         if (pathIndex_ >= path_.size()) {
