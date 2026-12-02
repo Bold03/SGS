@@ -73,10 +73,10 @@ Scenery-specific config lives in:
 For the first WAFO test, use the dev config instead:
 
 ```text
-Resources/plugins/SGS/configs/wafo/groundservice.ini
+Resources/plugins/SGS/configs/dev/wafo/groundservice.ini
 ```
 
-The plugin also scans `Resources/plugins/SGS/configs/**/groundservice.ini`.
+The plugin scans `Resources/plugins/SGS/configs/**/groundservice.ini`.
 Dev configs are useful while WAFO is still an object-only WED project.
 
 Minimal example:

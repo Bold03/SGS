@@ -5,6 +5,13 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Microsoft's compiler defaults to the shared CRT, which would require the
+# Visual C++ redistributable on every users' machine. Link the runtime
+# statically so the plugin is self-contained.
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(NOT XPLANE_SDK_ROOT)
   message(FATAL_ERROR "Set XPLANE_SDK_ROOT to the extracted X-Plane SDK directory")
 endif()
@@ -54,7 +61,10 @@ elseif(APPLE)
   target_link_options(SGS PRIVATE "-F${XPLANE_SDK_ROOT}/Libraries/Mac" "-framework" "XPLM")
 elseif(UNIX)
   target_compile_definitions(SGS PRIVATE LIN=1)
-  target_link_options(SGS PRIVATE "-Wl,--unresolved-symbols=ignore-all")
+  # Keep the C++ runtime inside the plugin so older Linux distributions do not
+  # need a matching libstdc++.
+  target_link_options(SGS PRIVATE "-Wl,--unresolved-symbols=ignore-all"
+                      "-static-libstdc++" "-static-libgcc")
 endif()
 
 if(MSVC)
