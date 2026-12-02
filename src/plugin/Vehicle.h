@@ -31,6 +31,10 @@ public:
     // Loads the OBJ, creates an instance and starts the ambient route.
     bool configure(const ServiceConfig& config, const std::string& modelPath);
 
+    // Sets the point (and vehicle heading) used for the next service call.
+    // Called by the plugin with the live aircraft-relative position.
+    void setServicePoint(const RoutePoint& point, float heading);
+
     void update(float dt, XPLMProbeRef probe, double fallbackElevation);
 
     // Returns true when the request was accepted.
@@ -64,6 +68,8 @@ private:
 
     VehicleState state_ = VehicleState::Ambient;
     RoutePoint position_;
+    RoutePoint servicePoint_;
+    float serviceHeading_ = 0.0f;
     double heading_ = 0.0;
     double targetHeading_ = 0.0;
     float speed_ = 4.0f;

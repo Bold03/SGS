@@ -39,6 +39,8 @@ void Vehicle::unloadModel() {
 bool Vehicle::configure(const ServiceConfig& config, const std::string& modelPath) {
     config_ = config;
     position_ = config_.base;
+    servicePoint_ = config_.stand;
+    serviceHeading_ = config_.standHeading;
     heading_ = config_.baseHeading + config_.modelHeadingOffset;
     targetHeading_ = heading_;
     speed_ = config_.ambientSpeed;
@@ -65,6 +67,11 @@ bool Vehicle::configure(const ServiceConfig& config, const std::string& modelPat
     return true;
 }
 
+void Vehicle::setServicePoint(const RoutePoint& point, float heading) {
+    servicePoint_ = point;
+    serviceHeading_ = heading;
+}
+
 void Vehicle::setPath(std::vector<RoutePoint> points, bool loop) {
     path_ = std::move(points);
     pathIndex_ = 0;
@@ -83,8 +90,8 @@ void Vehicle::update(float dt, XPLMProbeRef probe, double fallbackElevation) {
         if (timer_ <= 0.0f) {
             state_ = VehicleState::Dispatch;
             speed_ = config_.travelSpeed;
-            setPath({config_.stand}, false);
-            targetHeading_ = config_.standHeading + config_.modelHeadingOffset;
+            setPath({servicePoint_}, false);
+            targetHeading_ = serviceHeading_ + config_.modelHeadingOffset;
             logInfo(name_ + ": loading complete, driving to stand");
         }
         break;
@@ -131,7 +138,7 @@ void Vehicle::moveAlongPath(float dt) {
     if (path_.size() == 1) {
         position_ = path_.front();
         const float stopHeading =
-            state_ == VehicleState::Dispatch ? config_.standHeading : config_.baseHeading;
+            state_ == VehicleState::Dispatch ? serviceHeading_ : config_.baseHeading;
         targetHeading_ = stopHeading + config_.modelHeadingOffset;
         if (!loopPath_) {
             pathFinished_ = true;
@@ -201,8 +208,8 @@ void Vehicle::finishPath() {
     case VehicleState::Dispatch:
         state_ = VehicleState::Service;
         timer_ = config_.serviceTime;
-        position_ = config_.stand;
-        heading_ = config_.standHeading + config_.modelHeadingOffset;
+        position_ = servicePoint_;
+        heading_ = serviceHeading_ + config_.modelHeadingOffset;
         targetHeading_ = heading_;
         logInfo(name_ + ": arrived at stand, servicing");
         break;
@@ -335,9 +342,9 @@ double Vehicle::legMeters(const RoutePoint& from, const RoutePoint& to) const {
 
 double Vehicle::etaSeconds() const {
     const double loadingLeg =
-        legMeters(config_.base, config_.stand) / std::max(0.5f, config_.travelSpeed);
+        legMeters(config_.base, servicePoint_) / std::max(0.5f, config_.travelSpeed);
     const double returnLeg =
-        legMeters(config_.stand, config_.base) / std::max(0.5f, config_.travelSpeed);
+        legMeters(servicePoint_, config_.base) / std::max(0.5f, config_.travelSpeed);
 
     switch (state_) {
     case VehicleState::Ambient:

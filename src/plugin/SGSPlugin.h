@@ -63,6 +63,7 @@ private:
     XPLMDataRef latitudeRef_ = nullptr;
     XPLMDataRef longitudeRef_ = nullptr;
     XPLMDataRef elevationRef_ = nullptr;
+    XPLMDataRef headingRef_ = nullptr;
 
     Panel panel_;
     XPLMMenuID menu_ = nullptr;

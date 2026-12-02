@@ -18,6 +18,12 @@ double bearingDegrees(double lat1, double lon1, double lat2, double lon2);
 // Returns `to` when the step is long enough to arrive.
 RoutePoint moveTowards(const RoutePoint& from, const RoutePoint& to, double maxMeters);
 
+// Offset `origin` by `rightMeters` to starboard and `forwardMeters` along the
+// given true heading (degrees clockwise from north). Negative values move to
+// port / aft. Accurate enough for vehicle-sized offsets.
+RoutePoint offsetPoint(const RoutePoint& origin, double headingDeg, double rightMeters,
+                       double forwardMeters);
+
 // Normalise an angle in degrees into [0, 360).
 double normalizeHeading(double degrees);
 

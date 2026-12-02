@@ -50,6 +50,10 @@ base = -2.20360, 121.66490
 base_heading = 90
 stand = -2.20290, 121.66510
 stand_heading = 270
+use_aircraft_position = 1
+service_offset_right = 9
+service_offset_aft = 3
+service_heading_offset = 15
 loading_time = 20
 service_time = 45
 cooldown = 15
@@ -112,6 +116,22 @@ void testGeo() {
     CHECK_NEAR(sgs::approachHeading(350.0, 10.0, 5.0), 355.0, 0.01);
     CHECK_NEAR(sgs::approachHeading(10.0, 350.0, 5.0), 5.0, 0.01);
     CHECK_NEAR(sgs::normalizeHeading(-10.0), 350.0, 0.01);
+
+    const sgs::RoutePoint origin{0.0, 0.0};
+    const sgs::RoutePoint right = sgs::offsetPoint(origin, 0.0, 8.0, 0.0);
+    CHECK_NEAR(right.lat, 0.0, 1e-9);
+    CHECK_NEAR(right.lon, 8.0 / 111320.0, 1e-9);
+
+    const sgs::RoutePoint ahead = sgs::offsetPoint(origin, 0.0, 0.0, 10.0);
+    CHECK_NEAR(ahead.lat, 10.0 / 111132.0, 1e-9);
+    CHECK_NEAR(ahead.lon, 0.0, 1e-9);
+
+    const sgs::RoutePoint behind = sgs::offsetPoint(origin, 0.0, 0.0, -10.0);
+    CHECK_NEAR(behind.lat, -10.0 / 111132.0, 1e-9);
+
+    const sgs::RoutePoint headingEast = sgs::offsetPoint(origin, 90.0, 8.0, 0.0);
+    CHECK_NEAR(headingEast.lat, -8.0 / 111132.0, 1e-9);
+    CHECK_NEAR(headingEast.lon, 0.0, 1e-9);
 }
 
 void testConfig(const fs::path& temp) {
@@ -139,6 +159,10 @@ void testConfig(const fs::path& temp) {
     CHECK_NEAR(cargo.base.lon, 121.66490, 1e-9);
     CHECK_NEAR(cargo.stand.lat, -2.20290, 1e-9);
     CHECK_NEAR(cargo.stand.lon, 121.66510, 1e-9);
+    CHECK(cargo.useAircraftPosition);
+    CHECK_NEAR(cargo.serviceOffsetRight, 9.0, 0.01);
+    CHECK_NEAR(cargo.serviceOffsetAft, 3.0, 0.01);
+    CHECK_NEAR(cargo.serviceHeadingOffset, 15.0, 0.01);
     CHECK_NEAR(cargo.loadingTime, 20.0, 0.01);
     CHECK_NEAR(cargo.serviceTime, 45.0, 0.01);
     CHECK_NEAR(cargo.cooldownTime, 15.0, 0.01);

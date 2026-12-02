@@ -253,6 +253,23 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
         }
         service.standHeading = static_cast<float>(number);
 
+        readBool(section, "use_aircraft_position", true, service.useAircraftPosition);
+
+        if (!readDouble(section, "service_offset_right", 8.0, number, error, context)) {
+            return false;
+        }
+        service.serviceOffsetRight = static_cast<float>(number);
+
+        if (!readDouble(section, "service_offset_aft", 4.0, number, error, context)) {
+            return false;
+        }
+        service.serviceOffsetAft = static_cast<float>(number);
+
+        if (!readDouble(section, "service_heading_offset", 0.0, number, error, context)) {
+            return false;
+        }
+        service.serviceHeadingOffset = static_cast<float>(number);
+
         if (!readDouble(section, "loading_time", 20.0, number, error, context)) {
             return false;
         }

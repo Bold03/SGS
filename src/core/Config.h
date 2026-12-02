@@ -20,6 +20,16 @@ struct ServiceConfig {
     RoutePoint stand;
     float standHeading = 0.0f;
 
+    // When enabled, the service point is computed from the user aircraft's live
+    // position and heading at CALL time, so vehicles park beside whichever
+    // aircraft is actually on the apron. `stand` is the fallback when no
+    // aircraft is available. Offsets are in metres; positive right = starboard,
+    // positive aft = behind the aircraft.
+    bool useAircraftPosition = true;
+    float serviceOffsetRight = 8.0f;
+    float serviceOffsetAft = 4.0f;
+    float serviceHeadingOffset = 0.0f; // relative to the aircraft heading
+
     // Timing in seconds, speed in metres per second.
     float loadingTime = 20.0f;
     float serviceTime = 45.0f;

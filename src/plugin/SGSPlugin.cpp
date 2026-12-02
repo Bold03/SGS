@@ -106,6 +106,7 @@ bool SGSPlugin::start() {
     latitudeRef_ = XPLMFindDataRef("sim/flightmodel/position/latitude");
     longitudeRef_ = XPLMFindDataRef("sim/flightmodel/position/longitude");
     elevationRef_ = XPLMFindDataRef("sim/flightmodel/position/elevation");
+    headingRef_ = XPLMFindDataRef("sim/flightmodel/position/true_psi");
 
     if (!latitudeRef_ || !longitudeRef_) {
         logError("Could not find aircraft position datarefs");
@@ -461,8 +462,32 @@ void SGSPlugin::callService() {
         return;
     }
 
+    const double latitude = latitudeRef_ ? XPLMGetDatad(latitudeRef_) : 0.0;
+    const double longitude = longitudeRef_ ? XPLMGetDatad(longitudeRef_) : 0.0;
+    const double aircraftHeading = headingRef_ ? XPLMGetDatad(headingRef_) : 0.0;
+    const bool haveAircraft = latitudeRef_ && longitudeRef_ &&
+                              (std::fabs(latitude) > 1e-6 || std::fabs(longitude) > 1e-6);
+
     int called = 0;
     for (auto& vehicle : runtimes_.front().vehicles) {
+        const ServiceConfig& config = vehicle->config();
+        if (haveAircraft && config.useAircraftPosition) {
+            const RoutePoint point =
+                offsetPoint(RoutePoint{latitude, longitude}, aircraftHeading,
+                            config.serviceOffsetRight, -config.serviceOffsetAft);
+            const float heading = static_cast<float>(
+                normalizeHeading(aircraftHeading + config.serviceHeadingOffset));
+            vehicle->setServicePoint(point, heading);
+
+            std::ostringstream line;
+            line << vehicle->name() << ": service point " << std::fixed
+                 << std::setprecision(7) << point.lat << ", " << point.lon << " heading "
+                 << std::setprecision(1) << heading;
+            logInfo(line.str());
+        } else {
+            vehicle->setServicePoint(config.stand, config.standHeading);
+        }
+
         if (vehicle->call()) {
             ++called;
         }

@@ -49,6 +49,23 @@ RoutePoint moveTowards(const RoutePoint& from, const RoutePoint& to, double maxM
     return result;
 }
 
+RoutePoint offsetPoint(const RoutePoint& origin, double headingDeg, double rightMeters,
+                       double forwardMeters) {
+    const double heading = headingDeg * kDegToRad;
+    // Right of the heading is heading + 90 degrees.
+    const double east = rightMeters * std::cos(heading) + forwardMeters * std::sin(heading);
+    const double north = -rightMeters * std::sin(heading) + forwardMeters * std::cos(heading);
+
+    constexpr double kMetersPerDegLat = 111132.0;
+    const double metersPerDegLon = 111320.0 * std::cos(origin.lat * kDegToRad);
+
+    RoutePoint result;
+    result.lat = origin.lat + north / kMetersPerDegLat;
+    result.lon = origin.lon +
+                 (std::fabs(metersPerDegLon) < 1.0 ? 0.0 : east / metersPerDegLon);
+    return result;
+}
+
 double normalizeHeading(double degrees) {
     double result = std::fmod(degrees, 360.0);
     if (result < 0.0) {
