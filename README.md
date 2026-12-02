@@ -18,6 +18,9 @@ Milestone M0/M1 is implemented:
 - INI config scanner for dev configs and active scenery packs
 - Cargo vehicle state machine:
   `AMBIENT -> TO_BASE -> LOADING -> DISPATCH -> SERVICE -> RETURN -> COOLDOWN`
+- Named traffic lanes: vehicles join the nearest lane, follow it, then detach
+  for the final individual approach to the cargo point or the aircraft
+- Service point computed from the live aircraft position and heading
 - Placeholder cargo truck OBJ + PNG texture
 - Call / Cancel / Reload controls and status/ETA display
 - GitHub Actions build for Windows, Linux, and macOS
@@ -57,7 +60,7 @@ X-Plane 11/Resources/plugins/SGS/
   win_x64/SGS.xpl        (or lin_x64/SGS.xpl, mac_x64/SGS.xpl)
   assets/vehicles/cargo_truck.obj
   assets/vehicles/cargo_truck.png
-  configs/dev/wafo/groundservice.ini
+  configs/               (optional dev configs)
   SGS.log                (created at runtime)
 ```
 
@@ -72,20 +75,20 @@ Scenery-specific config lives in:
 <Scenery Pack>/groundservice/groundservice.ini
 ```
 
-For the first WAFO test, use the dev config instead:
+For the first WAFO test, the scenery already ships with:
 
 ```text
-Resources/plugins/SGS/configs/dev/wafo/groundservice.ini
+Custom Scenery/WAFO/groundservice/groundservice.ini
 ```
 
-The plugin scans `Resources/plugins/SGS/configs/**/groundservice.ini`.
-Dev configs are useful while WAFO is still an object-only WED project.
+The plugin also scans `Resources/plugins/SGS/configs/**/groundservice.ini` for
+dev configs. Use a dev config only while a scenery has no config of its own.
 
 Minimal example:
 
 ```ini
 [scenery]
-name = WAFO
+name = WAFO Maleo
 icao = WAFO
 anchor = -2.203148085, 121.664925159
 activation_radius = 5000
@@ -94,20 +97,29 @@ activation_radius = 5000
 enabled = 1
 label = Cargo / Baggage
 vehicle_count = 1
-base = -2.20360, 121.66490
-stand = -2.20290, 121.66510
+base = -2.20313590, 121.66469366
+stand = -2.20295336, 121.66463079
+use_aircraft_position = 1
+service_offset_right = 8
+service_offset_aft = 4
+traffic_route = apron
+route_to_cargo = apron
+route_to_stand = apron
+route_return = apron
+route_ambient = apron
 loading_time = 20
 service_time = 45
 cooldown = 15
 travel_speed = 6.0
 model = assets/vehicles/cargo_truck.obj
 
-[route:cargo]
-point = -2.20360, 121.66490
-point = -2.20360, 121.66530
-point = -2.20320, 121.66530
-point = -2.20320, 121.66490
+[traffic:apron]
+type = loop
 speed = 4.0
+point = -2.20313590, 121.66469366
+point = -2.203050, 121.664580
+point = -2.202880, 121.664760
+point = -2.202960, 121.664840
 ```
 
 See [docs/AUTHORING.md](docs/AUTHORING.md) for every key, model requirements,
@@ -144,13 +156,11 @@ state transitions are logged there.
 
 ## What is still placeholder
 
-- WAFO coordinates are a small rectangle around the terminal anchor
-  `-2.203148085, 121.664925159`.
 - The cargo truck is a generated box model.
 - Only the primary service is exposed on the panel; multiple service runtimes
   already load, but panel tabs/selectors come in a later milestone.
-- Vehicles use a direct line when returning to base. Route-aware return paths
-  come later.
+- Lane join/detach legs are straight lines by design; the lane geometry itself
+  is fully config-defined and should avoid buildings and parked aircraft.
 
 ## Repository layout
 

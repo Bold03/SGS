@@ -1,6 +1,7 @@
 #include "plugin/SGSPlugin.h"
 
 #include "core/Geo.h"
+#include "core/Traffic.h"
 #include "plugin/Logger.h"
 
 #include "XPLMPlugin.h"
@@ -399,11 +400,28 @@ void SGSPlugin::rebuildRuntimes() {
         runtime.config = service;
         const std::string modelPath = resolveModelPath(service, scenery);
 
+        // A named ambient lane overrides the legacy [route:<id>] loop.
+        ServiceConfig effective = service;
+        const std::string& ambientLaneName =
+            !service.routeAmbient.empty() ? service.routeAmbient : service.trafficRoute;
+        if (!ambientLaneName.empty()) {
+            if (const TrafficRoute* lane = scenery.findTrafficRoute(ambientLaneName)) {
+                if (lane->points.size() >= 2) {
+                    effective.ambientRoute = lane->points;
+                    if (lane->speed > 0.0f) {
+                        effective.ambientSpeed = lane->speed;
+                    }
+                }
+            } else {
+                logWarn("Ambient traffic lane not found: " + ambientLaneName);
+            }
+        }
+
         for (int index = 0; index < service.vehicleCount; ++index) {
             const std::string name =
                 service.label + " #" + std::to_string(index + 1);
             auto vehicle = std::make_unique<Vehicle>(name);
-            vehicle->configure(service, modelPath);
+            vehicle->configure(effective, modelPath);
             runtime.vehicles.push_back(std::move(vehicle));
         }
 
@@ -455,12 +473,31 @@ std::string SGSPlugin::resolveModelPath(const ServiceConfig& service,
     return candidates.empty() ? raw : candidates.front().u8string();
 }
 
+const TrafficRoute* SGSPlugin::findLane(const SceneryConfig& scenery,
+                                        const ServiceConfig& service,
+                                        const std::string& specific) const {
+    const std::string& name = !specific.empty() ? specific : service.trafficRoute;
+    if (name.empty()) {
+        return nullptr;
+    }
+    const TrafficRoute* lane = scenery.findTrafficRoute(name);
+    if (!lane) {
+        logWarn("Traffic lane not found: " + name + " (using direct path)");
+    }
+    return lane;
+}
+
 void SGSPlugin::callService() {
     if (runtimes_.empty()) {
         lastMessage_ = "No ground service is available here.";
         updatePanel();
         return;
     }
+
+    const SceneryConfig* scenery =
+        (activeConfig_ >= 0 && activeConfig_ < static_cast<int>(configs_.size()))
+            ? &configs_[activeConfig_]
+            : nullptr;
 
     const double latitude = latitudeRef_ ? XPLMGetDatad(latitudeRef_) : 0.0;
     const double longitude = longitudeRef_ ? XPLMGetDatad(longitudeRef_) : 0.0;
@@ -471,22 +508,65 @@ void SGSPlugin::callService() {
     int called = 0;
     for (auto& vehicle : runtimes_.front().vehicles) {
         const ServiceConfig& config = vehicle->config();
+
+        ServicePlan plan;
         if (haveAircraft && config.useAircraftPosition) {
-            const RoutePoint point =
+            plan.servicePoint =
                 offsetPoint(RoutePoint{latitude, longitude}, aircraftHeading,
                             config.serviceOffsetRight, -config.serviceOffsetAft);
-            const float heading = static_cast<float>(
+            plan.serviceHeading = static_cast<float>(
                 normalizeHeading(aircraftHeading + config.serviceHeadingOffset));
-            vehicle->setServicePoint(point, heading);
 
             std::ostringstream line;
             line << vehicle->name() << ": service point " << std::fixed
-                 << std::setprecision(7) << point.lat << ", " << point.lon << " heading "
-                 << std::setprecision(1) << heading;
+                 << std::setprecision(7) << plan.servicePoint.lat << ", "
+                 << plan.servicePoint.lon << " heading " << std::setprecision(1)
+                 << plan.serviceHeading;
             logInfo(line.str());
         } else {
-            vehicle->setServicePoint(config.stand, config.standHeading);
+            plan.servicePoint = config.stand;
+            plan.serviceHeading = config.standHeading;
         }
+
+        if (scenery) {
+            if (const TrafficRoute* lane =
+                    findLane(*scenery, config, config.routeToCargo)) {
+                plan.toBasePath = buildLanePath(*lane, vehicle->position(), config.base,
+                                                config.routeDirection);
+            } else {
+                plan.toBasePath = {config.base};
+            }
+
+            if (const TrafficRoute* lane =
+                    findLane(*scenery, config, config.routeToStand)) {
+                plan.toStandPath = buildLanePath(*lane, config.base, plan.servicePoint,
+                                                 config.routeDirection);
+            } else {
+                plan.toStandPath = {plan.servicePoint};
+            }
+
+            if (const TrafficRoute* lane =
+                    findLane(*scenery, config, config.routeReturn)) {
+                plan.returnPath = buildLanePath(*lane, plan.servicePoint, config.base,
+                                                config.routeDirection);
+            } else {
+                plan.returnPath = {config.base};
+            }
+        } else {
+            plan.toBasePath = {config.base};
+            plan.toStandPath = {plan.servicePoint};
+            plan.returnPath = {config.base};
+        }
+
+        vehicle->setServicePlan(plan);
+
+        std::ostringstream routeLine;
+        routeLine << vehicle->name() << ": route plan, to cargo "
+                  << std::fixed << std::setprecision(0)
+                  << pathLengthMeters(plan.toBasePath) << " m, to stand "
+                  << pathLengthMeters(plan.toStandPath) << " m, return "
+                  << pathLengthMeters(plan.returnPath) << " m";
+        logInfo(routeLine.str());
 
         if (vehicle->call()) {
             ++called;

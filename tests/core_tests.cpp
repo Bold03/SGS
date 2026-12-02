@@ -1,6 +1,7 @@
 #include "core/Config.h"
 #include "core/Geo.h"
 #include "core/IniFile.h"
+#include "core/Traffic.h"
 
 #include <cmath>
 #include <filesystem>
@@ -182,6 +183,113 @@ void testConfig(const fs::path& temp) {
     CHECK(!sgs::parseConfigFile(malformedNumber.u8string(), invalid, error));
 }
 
+void testTraffic() {
+    sgs::TrafficRoute loop;
+    loop.name = "loop";
+    loop.loop = true;
+    loop.points = {
+        sgs::RoutePoint{0.0, 0.0},
+        sgs::RoutePoint{0.0, 0.001},
+        sgs::RoutePoint{0.001, 0.001},
+        sgs::RoutePoint{0.001, 0.0},
+    };
+
+    const auto dense = sgs::resampleRoute(loop, 5.0);
+    CHECK(dense.size() > 40);
+    CHECK_NEAR(dense.front().lat, 0.0, 1e-12);
+    CHECK_NEAR(dense.front().lon, 0.0, 1e-12);
+
+    const sgs::RoutePoint start{0.0, 0.0005};
+    const sgs::RoutePoint target{0.001, 0.0005};
+
+    const auto forward =
+        sgs::buildLanePath(loop, start, target, sgs::RouteDirection::Forward);
+    const auto reverse =
+        sgs::buildLanePath(loop, start, target, sgs::RouteDirection::Reverse);
+    const auto automatic =
+        sgs::buildLanePath(loop, start, target, sgs::RouteDirection::Auto);
+
+    CHECK(forward.size() >= 2);
+    CHECK_NEAR(forward.front().lat, start.lat, 1e-9);
+    CHECK_NEAR(forward.front().lon, start.lon, 1e-9);
+    CHECK_NEAR(forward.back().lat, target.lat, 1e-9);
+    CHECK_NEAR(forward.back().lon, target.lon, 1e-9);
+
+    CHECK(forward[1].lon > start.lon);
+    CHECK(reverse[1].lon < start.lon);
+    CHECK(automatic.size() >= 2);
+
+    const double direct =
+        sgs::distanceMeters(start.lat, start.lon, target.lat, target.lon);
+    CHECK(sgs::pathLengthMeters(forward) > direct);
+    CHECK(sgs::pathLengthMeters(reverse) > direct);
+
+    // Open (one-way) lane: the path must pass through the middle point.
+    sgs::TrafficRoute open;
+    open.name = "open";
+    open.loop = false;
+    open.points = {
+        sgs::RoutePoint{0.0, 0.0},
+        sgs::RoutePoint{0.0, 0.001},
+        sgs::RoutePoint{0.0, 0.002},
+    };
+
+    const auto openPath = sgs::buildLanePath(open, sgs::RoutePoint{0.0, 0.0002},
+                                             sgs::RoutePoint{0.0, 0.0018},
+                                             sgs::RouteDirection::Auto);
+    CHECK(openPath.size() >= 3);
+    bool hasMiddle = false;
+    for (const sgs::RoutePoint& point : openPath) {
+        if (std::fabs(point.lon - 0.001) < 2e-5) {
+            hasMiddle = true;
+        }
+    }
+    CHECK(hasMiddle);
+}
+
+void testTrafficConfig(const fs::path& temp) {
+    const fs::path path = temp / "traffic.ini";
+    writeFile(path, R"ini(
+[scenery]
+name = Traffic Test
+icao = TST
+anchor = 0,0
+
+[traffic:main]
+type = loop
+speed = 5.5
+point = 0,0
+point = 0,0.001
+point = 0.001,0.001
+
+[service:cargo]
+base = 0,0
+stand = 0.001,0.001
+traffic_route = main
+route_to_stand = main
+route_direction = reverse
+)ini");
+
+    sgs::SceneryConfig config;
+    std::string error;
+    CHECK(sgs::parseConfigFile(path.u8string(), config, error));
+    CHECK(error.empty());
+
+    CHECK(config.trafficRoutes.size() == 1);
+    const sgs::TrafficRoute& lane = config.trafficRoutes.front();
+    CHECK(lane.name == "main");
+    CHECK(lane.loop);
+    CHECK_NEAR(lane.speed, 5.5, 0.01);
+    CHECK(lane.points.size() == 3);
+
+    CHECK(config.services.size() == 1);
+    const sgs::ServiceConfig& service = config.services.front();
+    CHECK(service.trafficRoute == "main");
+    CHECK(service.routeToStand == "main");
+    CHECK(service.routeDirection == sgs::RouteDirection::Reverse);
+    CHECK(service.ambientRoute.size() == 3);
+}
+
 void testRepositoryConfigs() {
 #ifdef SGS_SOURCE_DIR
     const fs::path root = fs::u8path(SGS_SOURCE_DIR);
@@ -252,6 +360,8 @@ int main() {
     testIniFile(temp);
     testGeo();
     testConfig(temp);
+    testTraffic();
+    testTrafficConfig(temp);
     testRepositoryConfigs();
     testConfigDiscovery(temp);
 

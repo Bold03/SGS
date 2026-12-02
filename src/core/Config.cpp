@@ -73,6 +73,17 @@ bool parseLatLon(const std::string& text, RoutePoint& out) {
     return true;
 }
 
+RouteDirection parseRouteDirection(const std::string& text) {
+    const std::string value = toLowerAscii(trim(text));
+    if (value == "forward" || value == "fwd" || value == "1") {
+        return RouteDirection::Forward;
+    }
+    if (value == "reverse" || value == "rev" || value == "backward" || value == "-1") {
+        return RouteDirection::Reverse;
+    }
+    return RouteDirection::Auto;
+}
+
 bool readDouble(const IniSection& section, const std::string& key, double fallback,
                 double& out, std::string& error, const std::string& context) {
     const IniEntry* entry = section.find(key);
@@ -214,6 +225,38 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
     }
 
     for (const auto& section : ini.sections()) {
+        if (section.name.rfind("traffic:", 0) == 0) {
+            const std::string name = section.name.substr(8);
+            if (name.empty()) {
+                error = "Empty traffic route name in section [" + section.name + "]";
+                return false;
+            }
+
+            TrafficRoute route;
+            route.name = name;
+            const std::string type =
+                toLowerAscii(trim(readString(section, "type", "loop")));
+            route.loop = type != "path" && type != "open";
+
+            appendRoutePoints(section, route.points, error, "traffic:" + name);
+            if (!error.empty()) {
+                return false;
+            }
+            if (route.points.size() < 2) {
+                error = "traffic:" + name + ": needs at least two point entries";
+                return false;
+            }
+
+            double speed = 4.0;
+            if (!readDouble(section, "speed", 4.0, speed, error, "traffic:" + name)) {
+                return false;
+            }
+            route.speed = static_cast<float>(std::max(0.1, speed));
+
+            config.trafficRoutes.push_back(std::move(route));
+            continue;
+        }
+
         if (section.name.rfind("service:", 0) != 0) {
             continue;
         }
@@ -270,6 +313,14 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
         }
         service.serviceHeadingOffset = static_cast<float>(number);
 
+        service.trafficRoute = trim(readString(section, "traffic_route", ""));
+        service.routeToCargo = trim(readString(section, "route_to_cargo", ""));
+        service.routeToStand = trim(readString(section, "route_to_stand", ""));
+        service.routeReturn = trim(readString(section, "route_return", ""));
+        service.routeAmbient = trim(readString(section, "route_ambient", ""));
+        service.routeDirection =
+            parseRouteDirection(readString(section, "route_direction", "auto"));
+
         if (!readDouble(section, "loading_time", 20.0, number, error, context)) {
             return false;
         }
@@ -301,8 +352,9 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
         service.modelHeadingOffset = static_cast<float>(number);
         service.model = readString(section, "model", "assets/vehicles/cargo_truck.obj");
 
-        // Ambient route: prefer [route:<id>], then point entries inside the
-        // service section itself.
+        // Ambient route: prefer a named traffic lane (resolved after all
+        // sections are parsed), then [route:<id>], then point entries inside
+        // the service section itself.
         if (const IniSection* route = ini.findSection("route:" + id)) {
             appendRoutePoints(*route, service.ambientRoute, error, "route:" + id);
             if (!error.empty()) {
@@ -320,16 +372,32 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
             }
         }
 
-        if (service.ambientRoute.empty()) {
-            service.ambientRoute.push_back(service.base);
-        }
-
         config.services.push_back(std::move(service));
     }
 
     if (config.services.empty()) {
         error = "No [service:<id>] sections found";
         return false;
+    }
+
+    // Resolve named ambient lanes now that every [traffic:*] section is known.
+    for (ServiceConfig& service : config.services) {
+        const std::string& laneName = !service.routeAmbient.empty()
+                                          ? service.routeAmbient
+                                          : service.trafficRoute;
+        if (!laneName.empty()) {
+            if (const TrafficRoute* lane = config.findTrafficRoute(laneName)) {
+                if (lane->points.size() >= 2) {
+                    service.ambientRoute = lane->points;
+                    if (lane->speed > 0.0f) {
+                        service.ambientSpeed = lane->speed;
+                    }
+                }
+            }
+        }
+        if (service.ambientRoute.empty()) {
+            service.ambientRoute.push_back(service.base);
+        }
     }
 
     if (!config.hasAnchor) {

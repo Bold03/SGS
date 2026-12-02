@@ -20,6 +20,16 @@ enum class VehicleState {
     Cooldown,
 };
 
+// Paths prepared by the plugin for one service call. Empty paths fall back to
+// the direct base/stand lines.
+struct ServicePlan {
+    RoutePoint servicePoint;
+    float serviceHeading = 0.0f;
+    std::vector<RoutePoint> toBasePath;
+    std::vector<RoutePoint> toStandPath;
+    std::vector<RoutePoint> returnPath;
+};
+
 class Vehicle {
 public:
     explicit Vehicle(std::string name);
@@ -34,6 +44,10 @@ public:
     // Sets the point (and vehicle heading) used for the next service call.
     // Called by the plugin with the live aircraft-relative position.
     void setServicePoint(const RoutePoint& point, float heading);
+
+    // Sets the full route plan (service point plus precomputed lane paths).
+    void setServicePlan(const ServicePlan& plan);
+    const RoutePoint& position() const { return position_; }
 
     void update(float dt, XPLMProbeRef probe, double fallbackElevation);
 
@@ -65,6 +79,7 @@ private:
 
     std::string name_;
     ServiceConfig config_;
+    ServicePlan plan_;
 
     VehicleState state_ = VehicleState::Ambient;
     RoutePoint position_;

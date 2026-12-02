@@ -1,6 +1,7 @@
 #include "plugin/Vehicle.h"
 
 #include "core/Geo.h"
+#include "core/Traffic.h"
 #include "plugin/Logger.h"
 
 #include "XPLMGraphics.h"
@@ -41,6 +42,8 @@ bool Vehicle::configure(const ServiceConfig& config, const std::string& modelPat
     position_ = config_.base;
     servicePoint_ = config_.stand;
     serviceHeading_ = config_.standHeading;
+    plan_.servicePoint = servicePoint_;
+    plan_.serviceHeading = serviceHeading_;
     heading_ = config_.baseHeading + config_.modelHeadingOffset;
     targetHeading_ = heading_;
     speed_ = config_.ambientSpeed;
@@ -70,6 +73,14 @@ bool Vehicle::configure(const ServiceConfig& config, const std::string& modelPat
 void Vehicle::setServicePoint(const RoutePoint& point, float heading) {
     servicePoint_ = point;
     serviceHeading_ = heading;
+    plan_.servicePoint = point;
+    plan_.serviceHeading = heading;
+}
+
+void Vehicle::setServicePlan(const ServicePlan& plan) {
+    plan_ = plan;
+    servicePoint_ = plan.servicePoint;
+    serviceHeading_ = plan.serviceHeading;
 }
 
 void Vehicle::setPath(std::vector<RoutePoint> points, bool loop) {
@@ -90,7 +101,11 @@ void Vehicle::update(float dt, XPLMProbeRef probe, double fallbackElevation) {
         if (timer_ <= 0.0f) {
             state_ = VehicleState::Dispatch;
             speed_ = config_.travelSpeed;
-            setPath({servicePoint_}, false);
+            if (plan_.toStandPath.empty()) {
+                setPath({servicePoint_}, false);
+            } else {
+                setPath(plan_.toStandPath, false);
+            }
             targetHeading_ = serviceHeading_ + config_.modelHeadingOffset;
             logInfo(name_ + ": loading complete, driving to stand");
         }
@@ -235,7 +250,11 @@ bool Vehicle::call() {
 
     state_ = VehicleState::ToBase;
     speed_ = config_.travelSpeed;
-    setPath({config_.base}, false);
+    if (plan_.toBasePath.empty()) {
+        setPath({config_.base}, false);
+    } else {
+        setPath(plan_.toBasePath, false);
+    }
     targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
 
     const double toBase =
@@ -283,7 +302,11 @@ void Vehicle::enterLoading() {
 void Vehicle::enterReturn() {
     state_ = VehicleState::Return;
     speed_ = config_.travelSpeed;
-    setPath({config_.base}, false);
+    if (plan_.returnPath.empty()) {
+        setPath({config_.base}, false);
+    } else {
+        setPath(plan_.returnPath, false);
+    }
     targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
     logInfo(name_ + ": service complete, returning to base");
 }
@@ -341,10 +364,14 @@ double Vehicle::legMeters(const RoutePoint& from, const RoutePoint& to) const {
 }
 
 double Vehicle::etaSeconds() const {
-    const double loadingLeg =
-        legMeters(config_.base, servicePoint_) / std::max(0.5f, config_.travelSpeed);
+    const double standLeg =
+        plan_.toStandPath.empty() ? legMeters(config_.base, servicePoint_)
+                                  : pathLengthMeters(plan_.toStandPath);
     const double returnLeg =
-        legMeters(servicePoint_, config_.base) / std::max(0.5f, config_.travelSpeed);
+        plan_.returnPath.empty() ? legMeters(servicePoint_, config_.base)
+                                 : pathLengthMeters(plan_.returnPath);
+    const double loadingLeg = standLeg / std::max(0.5f, config_.travelSpeed);
+    const double returnTravel = returnLeg / std::max(0.5f, config_.travelSpeed);
 
     switch (state_) {
     case VehicleState::Ambient:
@@ -362,7 +389,7 @@ double Vehicle::etaSeconds() const {
                config_.serviceTime;
 
     case VehicleState::Service:
-        return timer_ + returnLeg;
+        return timer_ + returnTravel;
 
     case VehicleState::Return:
         return remainingPathMeters() / std::max(0.5f, config_.travelSpeed);

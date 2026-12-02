@@ -51,6 +51,10 @@ private:
     std::string resolveModelPath(const ServiceConfig& service,
                                  const SceneryConfig& scenery) const;
 
+    const TrafficRoute* findLane(const SceneryConfig& scenery,
+                                 const ServiceConfig& service,
+                                 const std::string& specific) const;
+
     std::string pluginRoot_;
     std::string systemPath_;
     std::string pluginFilePath_;

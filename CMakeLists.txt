@@ -24,6 +24,7 @@ add_library(sgs_core STATIC
   src/core/Geo.cpp
   src/core/IniFile.cpp
   src/core/Config.cpp
+  src/core/Traffic.cpp
 )
 target_include_directories(sgs_core PUBLIC src)
 target_compile_features(sgs_core PUBLIC cxx_std_17)

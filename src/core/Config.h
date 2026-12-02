@@ -7,6 +7,22 @@
 
 namespace sgs {
 
+// Travel direction along a named traffic lane.
+enum class RouteDirection {
+    Auto,
+    Forward,
+    Reverse,
+};
+
+// A named lane through the airport. Vehicles join it at the nearest point and
+// leave it when they are close to their target.
+struct TrafficRoute {
+    std::string name;
+    std::vector<RoutePoint> points;
+    bool loop = true;
+    float speed = 4.0f; // metres per second
+};
+
 // One callable ground-service type, for example cargo/baggage.
 struct ServiceConfig {
     std::string id;          // "cargo"
@@ -29,6 +45,16 @@ struct ServiceConfig {
     float serviceOffsetRight = 8.0f;
     float serviceOffsetAft = 4.0f;
     float serviceHeadingOffset = 0.0f; // relative to the aircraft heading
+
+    // Named traffic lanes from [traffic:<name>] sections. The per-leg names
+    // fall back to `trafficRoute`, then to a direct path. `routeAmbient` is the
+    // lane driven while the vehicle is not called.
+    std::string trafficRoute;
+    std::string routeToCargo;
+    std::string routeToStand;
+    std::string routeReturn;
+    std::string routeAmbient;
+    RouteDirection routeDirection = RouteDirection::Auto;
 
     // Timing in seconds, speed in metres per second.
     float loadingTime = 20.0f;
@@ -58,6 +84,16 @@ struct SceneryConfig {
     float activationRadiusM = 8000.0f;
 
     std::vector<ServiceConfig> services;
+    std::vector<TrafficRoute> trafficRoutes;
+
+    const TrafficRoute* findTrafficRoute(const std::string& name) const {
+        for (const TrafficRoute& route : trafficRoutes) {
+            if (route.name == name) {
+                return &route;
+            }
+        }
+        return nullptr;
+    }
 };
 
 struct ConfigLoadResult {

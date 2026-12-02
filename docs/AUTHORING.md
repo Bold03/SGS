@@ -73,8 +73,18 @@ all enabled services are loaded and rendered.
 | `vehicle_count` | `1` | Number of vehicles (1-16) |
 | `base` | required | `lat,lon` of the cargo base / loading point |
 | `base_heading` | `0` | Model heading while parked at base |
-| `stand` | required | `lat,lon` where the aircraft is served |
-| `stand_heading` | `0` | Model heading while servicing |
+| `stand` | required | `lat,lon` fallback service point |
+| `stand_heading` | `0` | Model heading while servicing (fallback) |
+| `use_aircraft_position` | `1` | Compute the service point from the live aircraft position and heading |
+| `service_offset_right` | `8` | Metres to starboard of the aircraft (negative = port) |
+| `service_offset_aft` | `4` | Metres behind the aircraft centre |
+| `service_heading_offset` | `0` | Vehicle heading relative to the aircraft heading |
+| `traffic_route` | empty | Default named lane for every drive leg |
+| `route_to_cargo` | `traffic_route` | Lane from the current position to `base` |
+| `route_to_stand` | `traffic_route` | Lane from `base` to the aircraft |
+| `route_return` | `traffic_route` | Lane from the aircraft back to `base` |
+| `route_ambient` | `traffic_route` | Lane driven while the vehicle is not called |
+| `route_direction` | `auto` | `auto`, `forward`, or `reverse` |
 | `loading_time` | `20` | Seconds spent loading at base |
 | `service_time` | `45` | Seconds spent servicing the aircraft |
 | `cooldown` | `10` | Seconds at base before the vehicle can be called again |
@@ -93,9 +103,49 @@ Model paths are resolved in this order:
 `builtin:cargo_truck` is shorthand for the plugin's
 `assets/vehicles/cargo_truck.obj`.
 
+### `[traffic:<name>]`
+
+A named lane through the airport. Vehicles join the lane at the nearest point,
+follow it in the requested direction, then detach at the point nearest their
+target and drive the final leg individually. Several lanes can be defined; the
+service section chooses which lane to use for each leg.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `type` | `loop` | `loop` (closed) or `path` (open, one-way in point order) |
+| `point` | none | `lat,lon`; repeat for every lane point |
+| `speed` | `4.0` | Metres per second while on this lane |
+
+Example:
+
+```ini
+[traffic:apron]
+type = loop
+speed = 4.0
+point = -2.20313590, 121.66469366
+point = -2.203050, 121.664580
+point = -2.202880, 121.664760
+point = -2.202960, 121.664840
+```
+
+To approach the cargo and the aircraft from different sides, define more lanes
+and name them per leg:
+
+```ini
+traffic_route = apron
+route_to_cargo = apron_west
+route_to_stand = apron_east
+route_return = apron_east
+route_ambient = apron
+```
+
+If a named lane does not exist, the plugin logs a warning and uses a direct
+path for that leg.
+
 ### `[route:<id>]`
 
-A closed loop driven while the vehicle is not called. If omitted, the vehicle
+Legacy closed loop driven while the vehicle is not called. It is used only when
+no `route_ambient` / `traffic_route` lane is configured. If omitted, the vehicle
 waits at `base`. The route does not have to include `base`; the vehicle drives
 from wherever it is to the first point.
 
@@ -137,12 +187,13 @@ AMBIENT  --call-->  TO_BASE  -->  LOADING  -->  DISPATCH  -->  SERVICE
    +------------------ COOLDOWN  <--  RETURN  <-------------------+
 ```
 
-- `AMBIENT`: drives the closed route or waits at base.
-- `TO_BASE`: drives directly to `base`.
+- `AMBIENT`: drives the ambient traffic lane (or legacy `[route:<id>]` loop).
+- `TO_BASE`: follows the cargo lane, then drives the final leg to `base`.
 - `LOADING`: stationary for `loading_time`.
-- `DISPATCH`: drives directly to `stand`.
+- `DISPATCH`: follows the stand lane, then detaches and drives individually to
+  the aircraft service point.
 - `SERVICE`: stationary for `service_time`.
-- `RETURN`: drives directly back to `base`.
+- `RETURN`: follows the return lane, then drives the final leg back to `base`.
 - `COOLDOWN`: stationary for `cooldown`, then back to `AMBIENT`.
 
 CANCEL sends an active vehicle to `RETURN`, then `COOLDOWN`.
@@ -154,8 +205,10 @@ CANCEL sends an active vehicle to `RETURN`, then `COOLDOWN`.
 - The pack is enabled in `scenery_packs.ini` and appears above global airports.
 - The model loads in X-Plane (check `Log.txt` for `[SGS]` errors).
 - `anchor` is within `activation_radius` of where the aircraft parks.
-- The ambient route and stand do not cut through buildings if that matters for
-  your layout; M1 uses straight lines between points.
+- Traffic lanes stay on paved areas and do not cut through buildings or parked
+  aircraft; the final join/detach legs are deliberately short.
+- If you use `use_aircraft_position = 1`, keep `stand` set as a sensible
+  fallback for when no aircraft is loaded.
 
 ## Troubleshooting
 
