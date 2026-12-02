@@ -261,24 +261,35 @@ void Panel::draw() {
     const int width = std::max(1, right - left);
     const int height = std::max(1, top - bottom);
 
+    // Modern X-Plane windows draw in global desktop coordinates. Everything is
+    // laid out relative to the window origin and then translated.
+    const int x0 = left;
+    const int y0 = bottom;
+
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
-    XPLMDrawTranslucentDarkBox(0, height, width, 0);
+    XPLMDrawTranslucentDarkBox(x0, y0 + height, x0 + width, y0);
 
-    drawText(whiteColor(), kMargin, height - 32, data_.title);
-    drawText(dimColor(), kMargin, height - 54, data_.configName);
+    drawText(whiteColor(), x0 + kMargin, y0 + height - 32, data_.title);
+    drawText(dimColor(), x0 + kMargin, y0 + height - 54, data_.configName);
 
-    XPLMDrawTranslucentDarkBox(kMargin, height - 74, width - kMargin, height - 72);
+    XPLMDrawTranslucentDarkBox(x0 + kMargin, y0 + height - 74, x0 + width - kMargin,
+                               y0 + height - 72);
 
-    drawText(toneColor(data_.tone), kMargin, height - 108, data_.state);
-    drawText(whiteColor(), kMargin, height - 132, data_.detail);
-    drawText(dimColor(), kMargin, height - 156, data_.serviceLabel);
+    drawText(toneColor(data_.tone), x0 + kMargin, y0 + height - 108, data_.state);
+    drawText(whiteColor(), x0 + kMargin, y0 + height - 132, data_.detail);
+    drawText(dimColor(), x0 + kMargin, y0 + height - 156, data_.serviceLabel);
 
     int wrap = width - 2 * kMargin;
-    drawText(dimColor(), kMargin, 78, data_.message, xplmFont_Proportional, &wrap);
+    drawText(dimColor(), x0 + kMargin, y0 + 78, data_.message, xplmFont_Proportional,
+             &wrap);
 
-    const Rect call = callButton(width);
-    const Rect cancel = cancelButton(width);
-    const Rect reload = reloadButton(width);
+    const auto offset = [x0, y0](const Rect& rect) {
+        return Rect{rect.left + x0, rect.top + y0, rect.right + x0, rect.bottom + y0};
+    };
+
+    const Rect call = offset(callButton(width));
+    const Rect cancel = offset(cancelButton(width));
+    const Rect reload = offset(reloadButton(width));
 
     drawButton(call, "CALL", data_.canCall, pressedButton_ == 1, true);
     drawButton(cancel, "CANCEL", data_.canCancel, pressedButton_ == 2, false);
