@@ -245,6 +245,29 @@ void testTraffic() {
         }
     }
     CHECK(hasMiddle);
+
+    // Same open lane driven in reverse: the path must still use the lane and
+    // end at the target.
+    const auto openReverse =
+        sgs::buildLanePath(open, sgs::RoutePoint{0.0, 0.0018},
+                           sgs::RoutePoint{0.0, 0.0002}, sgs::RouteDirection::Reverse);
+    CHECK(openReverse.size() >= 3);
+    CHECK_NEAR(openReverse.back().lon, 0.0002, 1e-9);
+    bool reverseHasMiddle = false;
+    for (const sgs::RoutePoint& point : openReverse) {
+        if (std::fabs(point.lon - 0.001) < 2e-5) {
+            reverseHasMiddle = true;
+        }
+    }
+    CHECK(reverseHasMiddle);
+
+    // Forward on an open lane with the target behind the start cannot follow
+    // the lane, so the path falls back to a direct leg.
+    const auto openAgainst =
+        sgs::buildLanePath(open, sgs::RoutePoint{0.0, 0.0018},
+                           sgs::RoutePoint{0.0, 0.0002}, sgs::RouteDirection::Forward);
+    CHECK(openAgainst.size() == 2);
+    CHECK_NEAR(openAgainst.back().lon, 0.0002, 1e-9);
 }
 
 void testTrafficConfig(const fs::path& temp) {

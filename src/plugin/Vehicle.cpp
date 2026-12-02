@@ -283,7 +283,12 @@ bool Vehicle::cancel() {
         heading_ = config_.baseHeading + config_.modelHeadingOffset;
         targetHeading_ = heading_;
     } else {
-        enterReturn();
+        // A cancelled vehicle may be anywhere, so drive straight home instead
+        // of first returning to the stand to pick up the planned lane path.
+        state_ = VehicleState::Return;
+        speed_ = config_.travelSpeed;
+        setPath({config_.base}, false);
+        targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
     }
     return true;
 }
