@@ -80,6 +80,8 @@ all enabled services are loaded and rendered.
 | `service_offset_aft` | `4` | Metres behind the aircraft centre |
 | `service_heading_offset` | `0` | Vehicle heading relative to the aircraft heading |
 | `approach_distance` | `8` | Metres of straight final approach aligned with the parking heading; `0` disables it |
+| `maneuver_distance` | `24` | Metres before the parking spot where the final smooth turn-around starts; `0` keeps only the straight approach |
+| `maneuver_radius` | `8` | Turn radius in metres for the smooth parking manoeuvre (2–30) |
 | `traffic_route` | empty | Default named lane for every drive leg |
 | `route_to_cargo` | `traffic_route` | Lane from the current position to `base` |
 | `route_to_stand` | `traffic_route` | Lane from `base` to the aircraft |

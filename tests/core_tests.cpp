@@ -1,6 +1,7 @@
 #include "core/Config.h"
 #include "core/Geo.h"
 #include "core/IniFile.h"
+#include "core/Maneuver.h"
 #include "core/Traffic.h"
 
 #include <cmath>
@@ -56,6 +57,8 @@ service_offset_right = 9
 service_offset_aft = 3
 service_heading_offset = 15
 approach_distance = 11
+maneuver_distance = 20
+maneuver_radius = 7
 loading_time = 20
 service_time = 45
 cooldown = 15
@@ -166,6 +169,8 @@ void testConfig(const fs::path& temp) {
     CHECK_NEAR(cargo.serviceOffsetAft, 3.0, 0.01);
     CHECK_NEAR(cargo.serviceHeadingOffset, 15.0, 0.01);
     CHECK_NEAR(cargo.approachDistance, 11.0, 0.01);
+    CHECK_NEAR(cargo.maneuverDistance, 20.0, 0.01);
+    CHECK_NEAR(cargo.maneuverRadius, 7.0, 0.01);
     CHECK_NEAR(cargo.loadingTime, 20.0, 0.01);
     CHECK_NEAR(cargo.serviceTime, 45.0, 0.01);
     CHECK_NEAR(cargo.cooldownTime, 15.0, 0.01);
@@ -315,6 +320,108 @@ route_direction = reverse
     CHECK(service.ambientRoute.size() == 3);
 }
 
+void testManeuver() {
+    const auto endHeadingOf = [](const std::vector<sgs::RoutePoint>& points) {
+        for (std::size_t i = points.size(); i >= 2; --i) {
+            const sgs::RoutePoint& a = points[i - 2];
+            const sgs::RoutePoint& b = points[i - 1];
+            if (sgs::distanceMeters(a.lat, a.lon, b.lat, b.lon) > 0.05) {
+                return sgs::bearingDegrees(a.lat, a.lon, b.lat, b.lon);
+            }
+        }
+        return 0.0;
+    };
+    const auto headingError = [](double a, double b) {
+        double delta = sgs::normalizeHeading(a - b);
+        if (delta > 180.0) {
+            delta -= 360.0;
+        }
+        return std::fabs(delta);
+    };
+
+    const sgs::RoutePoint origin{0.0, 0.0};
+    struct Case {
+        double startHeading;
+        sgs::RoutePoint end;
+        double endHeading;
+    };
+
+    const Case cases[] = {
+        // Straight ahead.
+        {0.0, sgs::offsetPoint(origin, 0.0, 0.0, 10.0), 0.0},
+        // Worst case: the vehicle faces exactly away from the target.
+        {0.0, sgs::offsetPoint(origin, 0.0, 0.0, 8.0), 180.0},
+        // Quarter turn.
+        {0.0, sgs::offsetPoint(origin, 0.0, 10.0, 0.0), 90.0},
+        // Start heading east, park facing north.
+        {90.0, sgs::offsetPoint(origin, 0.0, 0.0, 10.0), 0.0},
+        // Diagonal approach.
+        {225.0, sgs::offsetPoint(origin, 45.0, 0.0, 12.0), 45.0},
+    };
+
+    for (const Case& item : cases) {
+        const sgs::ManeuverPath path =
+            sgs::dubinsPath(origin, item.startHeading, item.end, item.endHeading,
+                            6.0, 1.5);
+        CHECK(path.valid);
+        CHECK(path.points.size() > 3);
+        if (!path.valid || path.points.size() < 2) {
+            continue;
+        }
+
+        const sgs::RoutePoint& last = path.points.back();
+        CHECK_NEAR(last.lat, item.end.lat, 1e-7);
+        CHECK_NEAR(last.lon, item.end.lon, 1e-7);
+        const double actualEnd = endHeadingOf(path.points);
+        // The final chord is pulled onto the exact parking heading.
+        CHECK(headingError(actualEnd, item.endHeading) < 1.0);
+        CHECK(path.length >=
+              sgs::distanceMeters(origin.lat, origin.lon, item.end.lat, item.end.lon) -
+                  0.01);
+
+        for (const sgs::RoutePoint& point : path.points) {
+            CHECK(std::isfinite(point.lat));
+            CHECK(std::isfinite(point.lon));
+        }
+    }
+
+    // A degenerate request (no movement) must not produce a bogus path.
+    const sgs::ManeuverPath degenerate =
+        sgs::dubinsPath(origin, 0.0, origin, 0.0, 6.0);
+    CHECK(!degenerate.valid || degenerate.points.size() >= 2);
+
+    // alignApproach rebuilds only the tail and keeps the front of the route.
+    {
+        const sgs::RoutePoint target = sgs::offsetPoint(origin, 0.0, 0.0, 8.0);
+        std::vector<sgs::RoutePoint> path;
+        // Lane runs east to `target`, arriving heading west (facing away from
+        // the parking heading, which is north). It needs room to turn around.
+        path.push_back(sgs::offsetPoint(target, 90.0, 0.0, 40.0));
+        for (int i = 8; i >= 1; --i) {
+            path.push_back(sgs::offsetPoint(target, 90.0, 0.0, 4.0 * i));
+        }
+        path.push_back(target);
+        const sgs::RoutePoint first = path.front();
+
+        const std::vector<sgs::RoutePoint> aligned =
+            sgs::alignApproach(path, target, 0.0, 12.0, 6.0, 1.0);
+        CHECK_NEAR(aligned.back().lat, target.lat, 1e-7);
+        CHECK_NEAR(aligned.back().lon, target.lon, 1e-7);
+        CHECK(headingError(endHeadingOf(aligned), 0.0) < 3.0);
+        CHECK(aligned.front().lat == first.lat && aligned.front().lon == first.lon);
+        CHECK(aligned.size() >= 4);
+        for (const sgs::RoutePoint& point : aligned) {
+            CHECK(std::isfinite(point.lat));
+            CHECK(std::isfinite(point.lon));
+        }
+
+        // maneuverMeters == 0 keeps the route unchanged.
+        const std::vector<sgs::RoutePoint> unchanged =
+            sgs::alignApproach(path, target, 0.0, 0.0, 6.0);
+        CHECK(unchanged.size() == path.size());
+    }
+}
+
 void testRepositoryConfigs() {
 #ifdef SGS_SOURCE_DIR
     const fs::path root = fs::u8path(SGS_SOURCE_DIR);
@@ -387,6 +494,7 @@ int main() {
     testConfig(temp);
     testTraffic();
     testTrafficConfig(temp);
+    testManeuver();
     testRepositoryConfigs();
     testConfigDiscovery(temp);
 

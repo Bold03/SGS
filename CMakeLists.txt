@@ -25,6 +25,7 @@ add_library(sgs_core STATIC
   src/core/IniFile.cpp
   src/core/Config.cpp
   src/core/Traffic.cpp
+  src/core/Maneuver.cpp
 )
 target_include_directories(sgs_core PUBLIC src)
 target_compile_features(sgs_core PUBLIC cxx_std_17)

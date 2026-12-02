@@ -15,10 +15,12 @@ namespace sgs {
 namespace {
 
 constexpr double kArrivalMeters = 0.35;
-constexpr double kTurnRateDegPerSec = 90.0;
+// Gentler rotation reads as a smooth turn instead of a snap.
+constexpr double kTurnRateDegPerSec = 60.0;
 // Ground vehicles slow down for the final parking manoeuvre. At this speed the
 // aligned approach has enough time to finish turning before the vehicle stops.
 constexpr float kParkingSpeed = 2.5f;
+constexpr float kManeuverSpeed = 4.0f;
 constexpr double kParkingSlowZone = 2.0;
 
 bool isMoving(VehicleState state) {
@@ -166,14 +168,26 @@ void Vehicle::moveAlongPath(float dt) {
     }
 
     double remaining = static_cast<double>(speed_) * static_cast<double>(dt);
-    if ((state_ == VehicleState::Dispatch || state_ == VehicleState::ToBase ||
-         state_ == VehicleState::Return) &&
-        remainingPathMeters() <=
-            static_cast<double>(config_.approachDistance) + kParkingSlowZone) {
-        remaining = std::min(
-            remaining,
-            static_cast<double>(std::min(speed_, kParkingSpeed)) *
-                static_cast<double>(dt));
+    if (state_ == VehicleState::Dispatch || state_ == VehicleState::ToBase ||
+        state_ == VehicleState::Return) {
+        const double toEnd = remainingPathMeters();
+        // Slower through the curved parking manoeuvre, slower still on the
+        // final straight. Helps turns finish smoothly before stopping.
+        const double parkingZone =
+            static_cast<double>(config_.approachDistance) + kParkingSlowZone;
+        const double maneuverZone =
+            parkingZone + static_cast<double>(config_.maneuverDistance);
+        if (toEnd <= parkingZone) {
+            remaining = std::min(
+                remaining,
+                static_cast<double>(std::min(speed_, kParkingSpeed)) *
+                    static_cast<double>(dt));
+        } else if (toEnd <= maneuverZone) {
+            remaining = std::min(
+                remaining,
+                static_cast<double>(std::min(speed_, kManeuverSpeed)) *
+                    static_cast<double>(dt));
+        }
     }
     int guard = 0;
     while (remaining > 1e-6 && guard++ < 128) {

@@ -50,6 +50,13 @@ struct ServiceConfig {
     // parking heading. 0 disables the aligned approach.
     float approachDistance = 8.0f;
 
+    // Final parking manoeuvre for the stand: the last `maneuverDistance`
+    // metres are driven as a smooth curve ending on the parking heading. This
+    // gives a vehicle that arrives facing the wrong way room to turn around
+    // instead of stopping and rotating in place. 0 keeps the straight approach.
+    float maneuverDistance = 24.0f;
+    float maneuverRadius = 8.0f;
+
     // Named traffic lanes from [traffic:<name>] sections. The per-leg names
     // fall back to `trafficRoute`, then to a direct path. `routeAmbient` is the
     // lane driven while the vehicle is not called.

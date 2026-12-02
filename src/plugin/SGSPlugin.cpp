@@ -1,6 +1,7 @@
 #include "plugin/SGSPlugin.h"
 
 #include "core/Geo.h"
+#include "core/Maneuver.h"
 #include "core/Traffic.h"
 #include "plugin/Logger.h"
 
@@ -563,13 +564,22 @@ void SGSPlugin::callService() {
             }
             appendFinal(plan.toBasePath, config.base);
 
+            std::vector<RoutePoint> standApproach;
             if (const TrafficRoute* lane =
                     findLane(*scenery, config, config.routeToStand)) {
-                plan.toStandPath = buildLanePath(*lane, config.base, standEntry,
-                                                 config.routeDirection);
+                standApproach = buildLanePath(*lane, config.base, standEntry,
+                                              config.routeDirection);
             } else {
-                plan.toStandPath = {standEntry};
+                standApproach = {config.base, standEntry};
             }
+            // Replace the tail with a smooth curve that ends on the parking
+            // heading. A vehicle arriving facing the wrong way takes a run-up
+            // and turns 180 degrees instead of stopping and snapping.
+            standApproach = alignApproach(standApproach, standEntry,
+                                          plan.serviceHeading,
+                                          static_cast<double>(config.maneuverDistance),
+                                          static_cast<double>(config.maneuverRadius));
+            plan.toStandPath = std::move(standApproach);
             appendFinal(plan.toStandPath, plan.servicePoint);
 
             if (const TrafficRoute* lane =

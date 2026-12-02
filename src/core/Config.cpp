@@ -319,6 +319,18 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
         service.approachDistance =
             static_cast<float>(std::max(0.0, std::min(50.0, number)));
 
+        if (!readDouble(section, "maneuver_distance", 24.0, number, error, context)) {
+            return false;
+        }
+        service.maneuverDistance =
+            static_cast<float>(std::max(0.0, std::min(200.0, number)));
+
+        if (!readDouble(section, "maneuver_radius", 8.0, number, error, context)) {
+            return false;
+        }
+        service.maneuverRadius =
+            static_cast<float>(std::max(2.0, std::min(30.0, number)));
+
         service.trafficRoute = trim(readString(section, "traffic_route", ""));
         service.routeToCargo = trim(readString(section, "route_to_cargo", ""));
         service.routeToStand = trim(readString(section, "route_to_stand", ""));
