@@ -90,6 +90,7 @@ Kinematic visual effects layered on the smooth motion (the vehicle still follows
 | Key | Default | Meaning |
 |---|---|---|
 | `dynamics` | `1` | Enable slip angle / weight transfer / steering / FFB computation |
+| `physics` | `0` | Kinematic-bicycle motion mode: position + yaw integrated with `src/core/KinematicBicycle.h` + slip + weight instead of direct path tracking; precise parking still snapped; `physics=0` keeps kinematic |
 | `slip_angle_factor` | `0.35` | How much body slip (`slipAngle`) is rendered as body yaw (0–1) |
 | `max_slip_angle` | `12` | Clamp on slip angle in degrees |
 | `weight_transfer` | `1.0` | Overall scale for pitch/roll (0–3) |

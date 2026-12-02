@@ -2,6 +2,7 @@
 #include "core/Geo.h"
 #include "core/IniFile.h"
 #include "core/Dynamics.h"
+#include "core/KinematicBicycle.h"
 #include "core/Maneuver.h"
 #include "core/Traffic.h"
 
@@ -382,6 +383,49 @@ void testDynamics() {
     CHECK_NEAR(sgs::shortestAngleDeg(10.0, 350.0), -20.0, 1e-9);
 }
 
+void testBicycle() {
+    // Straight ahead, no steering, constant speed.
+    {
+        sgs::BicyclePose s;
+        s.speed = 5.0f;
+        sgs::BicyclePose n = sgs::stepBicycle(s, 0.0f, 0.0f, 1.0f, 3.5f, 0.3f);
+        CHECK_NEAR(n.x, 5.0, 1e-6); // yaw 0 => +x in this local plane
+        CHECK_NEAR(n.y, 0.0, 1e-6);
+        CHECK_NEAR(n.yawRad, 0.0, 1e-9);
+        CHECK_NEAR(n.slipRad, 0.0, 1e-6);
+        CHECK_NEAR(n.speed, 5.0, 1e-6);
+    }
+
+    // Steering left (negative) turns yaw one way; right turns the other.
+    {
+        sgs::BicyclePose s;
+        s.speed = 5.0f;
+        sgs::BicyclePose left = sgs::stepBicycle(s, -0.2f, 0.0f, 0.5f, 3.5f, 0.3f);
+        sgs::BicyclePose right = sgs::stepBicycle(s, 0.2f, 0.0f, 0.5f, 3.5f, 0.3f);
+        CHECK(left.yawRad < 0.0);
+        CHECK(right.yawRad > 0.0);
+        CHECK(left.slipRad != 0.0f);
+        CHECK(right.slipRad != 0.0f);
+        CHECK(left.slipRad * right.slipRad < 0.0f); // opposite slip
+    }
+
+    // Acceleration increases speed; braking cannot go below 0.
+    {
+        sgs::BicyclePose s;
+        s.speed = 2.0f;
+        CHECK(sgs::stepBicycle(s, 0.0f, 2.0f, 1.0f, 3.5f, 0.3f).speed > 2.0f);
+        CHECK(sgs::stepBicycle(s, 0.0f, -10.0f, 1.0f, 3.5f, 0.3f).speed >= 0.0f);
+    }
+
+    // dt<=0 is a no-op.
+    {
+        sgs::BicyclePose s;
+        s.x = 3.0;
+        s.speed = 4.0f;
+        CHECK(sgs::stepBicycle(s, 0.1f, 1.0f, 0.0f, 3.5f, 0.3f).x == 3.0);
+    }
+}
+
 void testManeuver() {
     const auto endHeadingOf = [](const std::vector<sgs::RoutePoint>& points) {
         for (std::size_t i = points.size(); i >= 2; --i) {
@@ -557,6 +601,7 @@ int main() {
     testTraffic();
     testTrafficConfig(temp);
     testDynamics();
+    testBicycle();
     testManeuver();
     testRepositoryConfigs();
     testConfigDiscovery(temp);

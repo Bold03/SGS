@@ -2,6 +2,7 @@
 
 #include "core/Dynamics.h"
 #include "core/Geo.h"
+#include "core/KinematicBicycle.h"
 #include "core/Traffic.h"
 #include "plugin/Logger.h"
 
@@ -28,6 +29,7 @@ constexpr float kAccel = 2.0f;
 constexpr float kDecel = 2.5f;
 // Smoothing for measured travel direction (slip-angle input).
 constexpr double kMoveSmoothDegPerSec = 120.0;
+constexpr double kPi = 3.14159265358979323846;
 
 bool isMoving(VehicleState state) {
     return state == VehicleState::Ambient || state == VehicleState::ToBase ||
@@ -163,8 +165,14 @@ void Vehicle::update(float dt, XPLMProbeRef probe, double fallbackElevation) {
     const double prevHeading = heading_;
     const float prevSpeed = movingSpeed_;
 
+    const bool physicsMode = config_.dynamics.enabled && config_.dynamics.physics;
+
     if (isMoving(state_)) {
-        moveAlongPath(dt);
+        if (physicsMode) {
+            moveAlongPathPhysics(dt);
+        } else {
+            moveAlongPath(dt);
+        }
         if (pathFinished_) {
             finishPath();
         }
@@ -291,6 +299,111 @@ void Vehicle::moveAlongPath(float dt) {
         } else {
             position_ = moveTowards(position_, target, remaining);
             remaining = 0.0;
+        }
+    }
+}
+
+// Kinematic bicycle + slip + weight-transfer motion mode. Autonomous steering
+// (pure-pursuit toward the path, steering to the parking heading on the final
+// approach), speed smoothing + slow zones as in `moveAlongPath`, position and
+// yaw integrated with `stepBicycle`, slip smoothed. Precise parking is still
+// snapped in `finishPath`.
+void Vehicle::moveAlongPathPhysics(float dt) {
+    if (path_.empty()) {
+        pathFinished_ = true;
+        movingSpeed_ = 0.0f;
+        return;
+    }
+
+    const float stopHeadingBase =
+        (state_ == VehicleState::Dispatch ? serviceHeading_ : config_.baseHeading) +
+        config_.modelHeadingOffset;
+
+    if (path_.size() == 1) {
+        position_ = path_.front();
+        movingSpeed_ = 0.0f;
+        slipDeg_ = 0.0f;
+        targetHeading_ = stopHeadingBase;
+        heading_ = approachHeading(heading_, targetHeading_, kTurnRateDegPerSec * dt);
+        if (!loopPath_) {
+            pathFinished_ = true;
+        }
+        return;
+    }
+
+    // --- speed smoothing + slow zones (same as moveAlongPath) --------------
+    float maxSpeed = speed_;
+    if (maxSpeed < 0.0f) {
+        maxSpeed = 0.0f;
+    }
+    float desiredSpeed = maxSpeed;
+    double toEnd = remainingPathMeters();
+    const double parkingZone =
+        static_cast<double>(config_.approachDistance) + kParkingSlowZone;
+    const double maneuverZone = parkingZone + static_cast<double>(config_.maneuverDistance);
+    if (state_ == VehicleState::Dispatch || state_ == VehicleState::ToBase ||
+        state_ == VehicleState::Return) {
+        if (toEnd <= parkingZone) {
+            desiredSpeed = std::min(desiredSpeed, kParkingSpeed);
+        } else if (toEnd <= maneuverZone) {
+            desiredSpeed = std::min(desiredSpeed, kManeuverSpeed);
+        }
+    }
+    const float ramp = (desiredSpeed > movingSpeed_) ? kAccel : kDecel;
+    movingSpeed_ = approachFloat(movingSpeed_, desiredSpeed, ramp * dt);
+    if (movingSpeed_ < 0.0f) {
+        movingSpeed_ = 0.0f;
+    }
+
+    // --- pure-pursuit steering ---------------------------------------------
+    const RoutePoint& target = path_[pathIndex_];
+    const double bearing =
+        bearingDegrees(position_.lat, position_.lon, target.lat, target.lon);
+    double steerToDeg = shortestAngleDeg(heading_, bearing);
+    if (toEnd <= parkingZone) {
+        steerToDeg = shortestAngleDeg(heading_, stopHeadingBase); // line up to park
+    }
+
+    const double maxWheelRad = config_.dynamics.maxWheelAngleDeg * kPi / 180.0;
+    double steerRad = steerToDeg * (kPi / 180.0);
+    steerRad = std::max(-maxWheelRad, std::min(maxWheelRad, steerRad));
+
+    // --- kinematic bicycle + slip integration ------------------------------
+    const float wheelbase = config_.dynamics.wheelbaseMeters;
+    const float slipFactor = config_.dynamics.slipAngleFactor;
+    const double yawRate =
+        static_cast<double>(movingSpeed_) / wheelbase * std::tan(steerRad); // rad/s
+    heading_ += yawRate * dt * 180.0 / kPi;
+    heading_ = normalizeHeading(heading_);
+
+    // slip target ~ slipFactor * yawRate * speedScale; smoothed; clamped
+    const double slipTarget =
+        slipFactor * yawRate * std::min(1.0, static_cast<double>(movingSpeed_) / 3.0);
+    slipDeg_ += (static_cast<float>(slipTarget * 180.0 / kPi) - slipDeg_) *
+                std::min(1.0f, 8.0f * dt);
+    slipDeg_ = std::max(-20.0f, std::min(20.0f, slipDeg_));
+
+    const double velHeading = heading_ + slipDeg_;
+    const double step = static_cast<double>(movingSpeed_) * dt;
+    position_ = offsetPoint(position_, velHeading, 0.0, step);
+
+    targetHeading_ = heading_;
+
+    // --- path advancement --------------------------------------------------
+    const double distToTarget =
+        distanceMeters(position_.lat, position_.lon, target.lat, target.lon);
+    if (distToTarget <= kArrivalMeters) {
+        position_ = target;
+        ++pathIndex_;
+        if (pathIndex_ >= path_.size()) {
+            if (loopPath_) {
+                pathIndex_ = 0;
+            } else {
+                movingSpeed_ = 0.0f;
+                slipDeg_ = 0.0f;
+                pathFinished_ = true;
+                return;
+            }
         }
     }
 }

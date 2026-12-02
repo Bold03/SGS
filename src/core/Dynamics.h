@@ -32,6 +32,11 @@ struct DynamicsConfig {
 
     // Force feedback: normalized torque request (-1..1); not sent to hardware.
     float ffbGain = 1.0f;
+
+    // Kinematic-bicycle motion mode (see src/core/KinematicBicycle.h). When
+    // enabled, position + yaw are integrated with a kinematic bicycle model +
+    // slip instead of direct path tracking; precise parking is still snapped.
+    bool physics = false;
 };
 
 struct DynamicsState {

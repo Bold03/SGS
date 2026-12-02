@@ -82,6 +82,7 @@ public:
 private:
     void setPath(std::vector<RoutePoint> points, bool loop);
     void moveAlongPath(float dt);
+    void moveAlongPathPhysics(float dt);
     void finishPath();
     void updateInstance(XPLMProbeRef probe, double fallbackElevation);
     double remainingPathMeters() const;
@@ -107,6 +108,7 @@ private:
     // Car-simulator kinematic effects (slip, weight transfer, steering, FFB).
     DynamicsState dyn_;
     double movementHeading_ = 0.0;
+    float slipDeg_ = 0.0f; // kinematic-bicycle slip angle (physics mode)
 
     std::vector<RoutePoint> path_;
     std::size_t pathIndex_ = 0;

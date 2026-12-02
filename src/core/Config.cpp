@@ -333,6 +333,7 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
 
         // Car-simulator kinematic effects (visual + computed steering/FFB).
         readBool(section, "dynamics", true, service.dynamics.enabled);
+        readBool(section, "physics", false, service.dynamics.physics);
         const auto readDyn = [&](const std::string& key, double fallback,
                                  float& target, double lo, double hi) -> bool {
             if (!readDouble(section, key, fallback, number, error, context)) {
