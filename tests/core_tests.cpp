@@ -1,6 +1,7 @@
 #include "core/Config.h"
 #include "core/Geo.h"
 #include "core/IniFile.h"
+#include "core/Dynamics.h"
 #include "core/Maneuver.h"
 #include "core/Traffic.h"
 
@@ -59,6 +60,11 @@ service_heading_offset = 15
 approach_distance = 11
 maneuver_distance = 20
 maneuver_radius = 7
+dynamics = 1
+slip_angle_factor = 0.4
+weight_transfer = 1.2
+steering_ratio = 16
+ffb_gain = 0.8
 loading_time = 20
 service_time = 45
 cooldown = 15
@@ -171,6 +177,11 @@ void testConfig(const fs::path& temp) {
     CHECK_NEAR(cargo.approachDistance, 11.0, 0.01);
     CHECK_NEAR(cargo.maneuverDistance, 20.0, 0.01);
     CHECK_NEAR(cargo.maneuverRadius, 7.0, 0.01);
+    CHECK(cargo.dynamics.enabled);
+    CHECK_NEAR(cargo.dynamics.slipAngleFactor, 0.4, 0.01);
+    CHECK_NEAR(cargo.dynamics.weightTransfer, 1.2, 0.01);
+    CHECK_NEAR(cargo.dynamics.steeringRatio, 16.0, 0.01);
+    CHECK_NEAR(cargo.dynamics.ffbGain, 0.8, 0.01);
     CHECK_NEAR(cargo.loadingTime, 20.0, 0.01);
     CHECK_NEAR(cargo.serviceTime, 45.0, 0.01);
     CHECK_NEAR(cargo.cooldownTime, 15.0, 0.01);
@@ -318,6 +329,57 @@ route_direction = reverse
     CHECK(service.routeToStand == "main");
     CHECK(service.routeDirection == sgs::RouteDirection::Reverse);
     CHECK(service.ambientRoute.size() == 3);
+}
+
+void testDynamics() {
+    const sgs::DynamicsConfig cfg;
+
+    // Disabled -> rest, rendered heading = body heading.
+    {
+        sgs::DynamicsConfig off;
+        off.enabled = false;
+        const sgs::DynamicsState s =
+            sgs::updateDynamics(off, sgs::DynamicsState{}, 90.0, 95.0, 4.0f, 10.0f, 2.0f, 0.1f);
+        CHECK(s.pitchDeg == 0.0f && s.rollDeg == 0.0f && s.slipAngleDeg == 0.0f);
+        CHECK_NEAR(s.renderedHeadingDeg, 90.0, 1e-9);
+        CHECK_NEAR(s.ffbTorque, 0.0, 1e-9);
+    }
+
+    // Weight transfer: accelerating pitches one way, braking the other.
+    {
+        const sgs::DynamicsState accel =
+            sgs::updateDynamics(cfg, sgs::DynamicsState{}, 0.0, 0.0, 5.0f, 0.0f, 3.0f, 1.0f);
+        const sgs::DynamicsState brake =
+            sgs::updateDynamics(cfg, sgs::DynamicsState{}, 0.0, 0.0, 5.0f, 0.0f, -3.0f, 1.0f);
+        CHECK(accel.pitchDeg > 0.0f);
+        CHECK(brake.pitchDeg < 0.0f);
+        CHECK(accel.pitchDeg <= cfg.maxPitchDeg + 1e-4f);
+        CHECK(brake.pitchDeg >= -cfg.maxPitchDeg - 1e-4f);
+    }
+
+    // Cornering produces roll, lateral accel, steering wheel angle, and FFB.
+    {
+        const sgs::DynamicsState s =
+            sgs::updateDynamics(cfg, sgs::DynamicsState{}, 0.0, 0.0, 5.0f, 20.0f, 0.0f, 1.0f);
+        CHECK(s.lateralAccel > 0.0f);
+        CHECK(std::isfinite(s.rollDeg));
+        CHECK(s.wheelAngleDeg > 0.0f);
+        CHECK(s.wheelAngleDeg <= cfg.maxWheelAngleDeg + 1e-4f);
+        CHECK_NEAR(s.steeringWheelAngleDeg, s.wheelAngleDeg * cfg.steeringRatio, 1e-3);
+        CHECK(s.ffbTorque >= -1.0f && s.ffbTorque <= 1.0f);
+        CHECK(std::isfinite(s.ffbTorque));
+    }
+
+    // Slip angle: body vs actual travel direction; rendered heading includes slip.
+    {
+        const sgs::DynamicsState s =
+            sgs::updateDynamics(cfg, sgs::DynamicsState{}, 0.0, 5.0, 5.0f, 0.0f, 0.0f, 1.0f);
+        CHECK(s.slipAngleDeg > 0.0f);
+        CHECK_NEAR(s.renderedHeadingDeg, cfg.slipAngleFactor * s.slipAngleDeg, 1e-4);
+    }
+
+    CHECK_NEAR(sgs::shortestAngleDeg(350.0, 10.0), 20.0, 1e-9);
+    CHECK_NEAR(sgs::shortestAngleDeg(10.0, 350.0), -20.0, 1e-9);
 }
 
 void testManeuver() {
@@ -494,6 +556,7 @@ int main() {
     testConfig(temp);
     testTraffic();
     testTrafficConfig(temp);
+    testDynamics();
     testManeuver();
     testRepositoryConfigs();
     testConfigDiscovery(temp);

@@ -331,6 +331,30 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
         service.maneuverRadius =
             static_cast<float>(std::max(2.0, std::min(30.0, number)));
 
+        // Car-simulator kinematic effects (visual + computed steering/FFB).
+        readBool(section, "dynamics", true, service.dynamics.enabled);
+        const auto readDyn = [&](const std::string& key, double fallback,
+                                 float& target, double lo, double hi) -> bool {
+            if (!readDouble(section, key, fallback, number, error, context)) {
+                return false;
+            }
+            target = static_cast<float>(std::max(lo, std::min(hi, number)));
+            return true;
+        };
+        if (!readDyn("slip_angle_factor", 0.35, service.dynamics.slipAngleFactor, 0.0, 1.0) ||
+            !readDyn("max_slip_angle", 12.0, service.dynamics.maxSlipAngleDeg, 0.0, 45.0) ||
+            !readDyn("weight_transfer", 1.0, service.dynamics.weightTransfer, 0.0, 3.0) ||
+            !readDyn("pitch_per_accel", 0.35, service.dynamics.pitchPerAccel, 0.0, 2.0) ||
+            !readDyn("roll_per_accel", 0.45, service.dynamics.rollPerAccel, 0.0, 2.0) ||
+            !readDyn("max_pitch", 3.0, service.dynamics.maxPitchDeg, 0.0, 15.0) ||
+            !readDyn("max_roll", 4.0, service.dynamics.maxRollDeg, 0.0, 15.0) ||
+            !readDyn("steering_ratio", 14.0, service.dynamics.steeringRatio, 1.0, 40.0) ||
+            !readDyn("max_wheel_angle", 32.0, service.dynamics.maxWheelAngleDeg, 5.0, 60.0) ||
+            !readDyn("wheelbase", 3.5, service.dynamics.wheelbaseMeters, 1.0, 10.0) ||
+            !readDyn("ffb_gain", 1.0, service.dynamics.ffbGain, 0.0, 3.0)) {
+            return false;
+        }
+
         service.trafficRoute = trim(readString(section, "traffic_route", ""));
         service.routeToCargo = trim(readString(section, "route_to_cargo", ""));
         service.routeToStand = trim(readString(section, "route_to_stand", ""));

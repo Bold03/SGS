@@ -82,6 +82,27 @@ all enabled services are loaded and rendered.
 | `approach_distance` | `8` | Metres of straight final approach aligned with the parking heading; `0` disables it |
 | `maneuver_distance` | `24` | Metres before the parking spot where the final smooth turn-around starts; `0` keeps only the straight approach |
 | `maneuver_radius` | `8` | Turn radius in metres for the smooth parking manoeuvre (2–30) |
+
+### Car-simulator dynamics
+
+Kinematic visual effects layered on the smooth motion (the vehicle still follows its route exactly; no rigid-body physics):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `dynamics` | `1` | Enable slip angle / weight transfer / steering / FFB computation |
+| `slip_angle_factor` | `0.35` | How much body slip (`slipAngle`) is rendered as body yaw (0–1) |
+| `max_slip_angle` | `12` | Clamp on slip angle in degrees |
+| `weight_transfer` | `1.0` | Overall scale for pitch/roll (0–3) |
+| `pitch_per_accel` | `0.35` | Nose-up under accel, nose-down under braking (deg per m/s²) |
+| `roll_per_accel` | `0.45` | Body roll in corners (deg per m/s²) |
+| `max_pitch` | `3` | Clamp on body pitch (deg) |
+| `max_roll` | `4` | Clamp on body roll (deg) |
+| `steering_ratio` | `14` | Steering-wheel angle ÷ road-wheel angle (1–40) |
+| `max_wheel_angle` | `32` | Clamp on front-wheel angle (deg) |
+| `wheelbase` | `3.5` | Wheelbase in metres for steering-angle math |
+| `ffb_gain` | `1.0` | Scale for computed `ffbTorque` |
+
+**Slip angle** = body yaw vs actual travel direction, applied as a rendered yaw offset. **Weight transfer** = body `pitch`/`roll` from longitudinal and lateral acceleration. **Steering ratio** computes `wheelAngle` → `steeringWheelAngle`. **Force feedback**: `ffbTorque` (−1..1, proportional + aligning torque + damping) is **computed but not emitted** — this plugin renders a scenery instance, has no connection to a steering wheel, and X-Plane has no FFB API for added instances.
 | `traffic_route` | empty | Default named lane for every drive leg |
 | `route_to_cargo` | `traffic_route` | Lane from the current position to `base` |
 | `route_to_stand` | `traffic_route` | Lane from `base` to the aircraft |

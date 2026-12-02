@@ -1,5 +1,6 @@
 #include "plugin/Vehicle.h"
 
+#include "core/Dynamics.h"
 #include "core/Geo.h"
 #include "core/Traffic.h"
 #include "plugin/Logger.h"
@@ -25,6 +26,8 @@ constexpr double kParkingSlowZone = 2.0;
 // Speed ramps (m/s^2): no instant jumps, smooth pull-away and braking.
 constexpr float kAccel = 2.0f;
 constexpr float kDecel = 2.5f;
+// Smoothing for measured travel direction (slip-angle input).
+constexpr double kMoveSmoothDegPerSec = 120.0;
 
 bool isMoving(VehicleState state) {
     return state == VehicleState::Ambient || state == VehicleState::ToBase ||
@@ -65,6 +68,9 @@ bool Vehicle::configure(const ServiceConfig& config, const std::string& modelPat
     plan_.serviceHeading = serviceHeading_;
     heading_ = config_.baseHeading + config_.modelHeadingOffset;
     targetHeading_ = heading_;
+    movementHeading_ = heading_;
+    dyn_ = DynamicsState{};
+    dyn_.renderedHeadingDeg = heading_;
     speed_ = config_.ambientSpeed;
     state_ = VehicleState::Ambient;
     timer_ = 0.0f;
@@ -153,6 +159,10 @@ void Vehicle::update(float dt, XPLMProbeRef probe, double fallbackElevation) {
         break;
     }
 
+    const RoutePoint prevPos = position_;
+    const double prevHeading = heading_;
+    const float prevSpeed = movingSpeed_;
+
     if (isMoving(state_)) {
         moveAlongPath(dt);
         if (pathFinished_) {
@@ -161,6 +171,30 @@ void Vehicle::update(float dt, XPLMProbeRef probe, double fallbackElevation) {
     }
 
     heading_ = approachHeading(heading_, targetHeading_, kTurnRateDegPerSec * dt);
+
+    // ---- Kinematic dynamics: slip, weight transfer, steering, FFB ---------
+    const double moved =
+        distanceMeters(prevPos.lat, prevPos.lon, position_.lat, position_.lon);
+    if (moved > 1e-4) {
+        const double rawTravel =
+            bearingDegrees(prevPos.lat, prevPos.lon, position_.lat, position_.lon);
+        movementHeading_ =
+            approachHeading(movementHeading_, rawTravel, kMoveSmoothDegPerSec * dt);
+    }
+
+    const float accelLong =
+        dt > 1e-4f ? (movingSpeed_ - prevSpeed) / dt : 0.0f;
+    const float yawRate = dt > 1e-4f
+                              ? static_cast<float>(
+                                    shortestAngleDeg(prevHeading, heading_) / dt)
+                              : 0.0f;
+
+    const double travelHeading =
+        movementHeading_ + config_.modelHeadingOffset;
+    dyn_ = updateDynamics(config_.dynamics, dyn_, heading_, travelHeading,
+                          movingSpeed_, yawRate, accelLong, dt);
+    (void)dyn_.valid;
+
     updateInstance(probe, fallbackElevation);
 }
 
@@ -478,9 +512,9 @@ void Vehicle::updateInstance(XPLMProbeRef probe, double fallbackElevation) {
     draw.x = static_cast<float>(x);
     draw.y = ground + 0.02f;
     draw.z = static_cast<float>(z);
-    draw.pitch = 0.0f;
-    draw.heading = static_cast<float>(heading_);
-    draw.roll = 0.0f;
+    draw.pitch = dyn_.pitchDeg;
+    draw.heading = static_cast<float>(dyn_.valid ? dyn_.renderedHeadingDeg : heading_);
+    draw.roll = dyn_.rollDeg;
 
     XPLMInstanceSetPosition(instance_, &draw, nullptr);
 }

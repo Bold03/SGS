@@ -63,6 +63,19 @@ public:
     const char* stateLabel() const;
     double etaSeconds() const;
 
+    // Car-simulator kinematic effects (see src/core/Dynamics.h). Slip angle and
+    // weight transfer are rendered; steering ratio and `ffbTorque` are computed
+    // values. No physical steering wheel / FFB device is connected.
+    float slipAngle() const { return dyn_.slipAngleDeg; }
+    float bodyPitch() const { return dyn_.pitchDeg; }
+    float bodyRoll() const { return dyn_.rollDeg; }
+    float wheelAngle() const { return dyn_.wheelAngleDeg; }
+    float steeringWheelAngle() const { return dyn_.steeringWheelAngleDeg; }
+    float ffbTorque() const { return dyn_.ffbTorque; }
+    float longitudinalAccel() const { return dyn_.longitudinalAccel; }
+    float lateralAccel() const { return dyn_.lateralAccel; }
+    const DynamicsState& dynamics() const { return dyn_; }
+
     const std::string& name() const { return name_; }
     const ServiceConfig& config() const { return config_; }
 
@@ -90,6 +103,10 @@ private:
     float speed_ = 4.0f;     // target speed for the current state
     float movingSpeed_ = 0.0f; // smoothed actual speed (accel/decel ramps)
     float timer_ = 0.0f;
+
+    // Car-simulator kinematic effects (slip, weight transfer, steering, FFB).
+    DynamicsState dyn_;
+    double movementHeading_ = 0.0;
 
     std::vector<RoutePoint> path_;
     std::size_t pathIndex_ = 0;

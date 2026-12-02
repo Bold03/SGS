@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Dynamics.h"
 #include "core/Geo.h"
 
 #include <string>
@@ -56,6 +57,10 @@ struct ServiceConfig {
     // instead of stopping and rotating in place. 0 keeps the straight approach.
     float maneuverDistance = 24.0f;
     float maneuverRadius = 8.0f;
+
+    // Car-simulator style kinematic effects: slip angle, weight transfer,
+    // steering ratio, computed force-feedback torque (not sent to hardware).
+    DynamicsConfig dynamics;
 
     // Named traffic lanes from [traffic:<name>] sections. The per-leg names
     // fall back to `trafficRoute`, then to a direct path. `routeAmbient` is the
