@@ -55,6 +55,7 @@ use_aircraft_position = 1
 service_offset_right = 9
 service_offset_aft = 3
 service_heading_offset = 15
+approach_distance = 11
 loading_time = 20
 service_time = 45
 cooldown = 15
@@ -164,6 +165,7 @@ void testConfig(const fs::path& temp) {
     CHECK_NEAR(cargo.serviceOffsetRight, 9.0, 0.01);
     CHECK_NEAR(cargo.serviceOffsetAft, 3.0, 0.01);
     CHECK_NEAR(cargo.serviceHeadingOffset, 15.0, 0.01);
+    CHECK_NEAR(cargo.approachDistance, 11.0, 0.01);
     CHECK_NEAR(cargo.loadingTime, 20.0, 0.01);
     CHECK_NEAR(cargo.serviceTime, 45.0, 0.01);
     CHECK_NEAR(cargo.cooldownTime, 15.0, 0.01);

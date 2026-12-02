@@ -79,6 +79,7 @@ all enabled services are loaded and rendered.
 | `service_offset_right` | `8` | Metres to starboard of the aircraft (negative = port) |
 | `service_offset_aft` | `4` | Metres behind the aircraft centre |
 | `service_heading_offset` | `0` | Vehicle heading relative to the aircraft heading |
+| `approach_distance` | `8` | Metres of straight final approach aligned with the parking heading; `0` disables it |
 | `traffic_route` | empty | Default named lane for every drive leg |
 | `route_to_cargo` | `traffic_route` | Lane from the current position to `base` |
 | `route_to_stand` | `traffic_route` | Lane from `base` to the aircraft |

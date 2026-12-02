@@ -313,6 +313,12 @@ bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& e
         }
         service.serviceHeadingOffset = static_cast<float>(number);
 
+        if (!readDouble(section, "approach_distance", 8.0, number, error, context)) {
+            return false;
+        }
+        service.approachDistance =
+            static_cast<float>(std::max(0.0, std::min(50.0, number)));
+
         service.trafficRoute = trim(readString(section, "traffic_route", ""));
         service.routeToCargo = trim(readString(section, "route_to_cargo", ""));
         service.routeToStand = trim(readString(section, "route_to_stand", ""));

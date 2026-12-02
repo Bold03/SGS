@@ -46,6 +46,10 @@ struct ServiceConfig {
     float serviceOffsetAft = 4.0f;
     float serviceHeadingOffset = 0.0f; // relative to the aircraft heading
 
+    // Length of the straight final leg into base / the stand, aligned with the
+    // parking heading. 0 disables the aligned approach.
+    float approachDistance = 8.0f;
+
     // Named traffic lanes from [traffic:<name>] sections. The per-leg names
     // fall back to `trafficRoute`, then to a direct path. `routeAmbient` is the
     // lane driven while the vehicle is not called.

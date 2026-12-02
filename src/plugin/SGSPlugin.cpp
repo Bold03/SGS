@@ -532,33 +532,63 @@ void SGSPlugin::callService() {
         }
 
         if (scenery) {
+            // The last leg is always driven straight in along the parking
+            // heading, so the vehicle arrives already facing the right way
+            // instead of stopping and snapping around.
+            const double approach = static_cast<double>(config.approachDistance);
+            const RoutePoint baseEntry = offsetPoint(
+                config.base, config.baseHeading, 0.0, -approach);
+            const RoutePoint standEntry = offsetPoint(
+                plan.servicePoint, plan.serviceHeading, 0.0, -approach);
+
+            const auto appendFinal = [](std::vector<RoutePoint>& path,
+                                        const RoutePoint& target) {
+                if (!path.empty()) {
+                    const RoutePoint& last = path.back();
+                    if (distanceMeters(last.lat, last.lon, target.lat, target.lon) <
+                        0.05) {
+                        path.back() = target;
+                        return;
+                    }
+                }
+                path.push_back(target);
+            };
+
             if (const TrafficRoute* lane =
                     findLane(*scenery, config, config.routeToCargo)) {
-                plan.toBasePath = buildLanePath(*lane, vehicle->position(), config.base,
+                plan.toBasePath = buildLanePath(*lane, vehicle->position(), baseEntry,
                                                 config.routeDirection);
             } else {
-                plan.toBasePath = {config.base};
+                plan.toBasePath = {baseEntry};
             }
+            appendFinal(plan.toBasePath, config.base);
 
             if (const TrafficRoute* lane =
                     findLane(*scenery, config, config.routeToStand)) {
-                plan.toStandPath = buildLanePath(*lane, config.base, plan.servicePoint,
+                plan.toStandPath = buildLanePath(*lane, config.base, standEntry,
                                                  config.routeDirection);
             } else {
-                plan.toStandPath = {plan.servicePoint};
+                plan.toStandPath = {standEntry};
             }
+            appendFinal(plan.toStandPath, plan.servicePoint);
 
             if (const TrafficRoute* lane =
                     findLane(*scenery, config, config.routeReturn)) {
-                plan.returnPath = buildLanePath(*lane, plan.servicePoint, config.base,
+                plan.returnPath = buildLanePath(*lane, plan.servicePoint, baseEntry,
                                                 config.routeDirection);
             } else {
-                plan.returnPath = {config.base};
+                plan.returnPath = {baseEntry};
             }
+            appendFinal(plan.returnPath, config.base);
         } else {
-            plan.toBasePath = {config.base};
-            plan.toStandPath = {plan.servicePoint};
-            plan.returnPath = {config.base};
+            const double approach = static_cast<double>(config.approachDistance);
+            const RoutePoint baseEntry = offsetPoint(
+                config.base, config.baseHeading, 0.0, -approach);
+            const RoutePoint standEntry = offsetPoint(
+                plan.servicePoint, plan.serviceHeading, 0.0, -approach);
+            plan.toBasePath = {baseEntry, config.base};
+            plan.toStandPath = {standEntry, plan.servicePoint};
+            plan.returnPath = {baseEntry, config.base};
         }
 
         vehicle->setServicePlan(plan);

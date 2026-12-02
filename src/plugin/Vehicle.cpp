@@ -224,8 +224,9 @@ void Vehicle::finishPath() {
         state_ = VehicleState::Service;
         timer_ = config_.serviceTime;
         position_ = servicePoint_;
-        heading_ = serviceHeading_ + config_.modelHeadingOffset;
-        targetHeading_ = heading_;
+        // Turn toward the service heading at the normal turn rate instead of
+        // snapping; the straight-in approach makes this almost imperceptible.
+        targetHeading_ = serviceHeading_ + config_.modelHeadingOffset;
         logInfo(name_ + ": arrived at stand, servicing");
         break;
 
@@ -233,8 +234,7 @@ void Vehicle::finishPath() {
         state_ = VehicleState::Cooldown;
         timer_ = config_.cooldownTime;
         position_ = config_.base;
-        heading_ = config_.baseHeading + config_.modelHeadingOffset;
-        targetHeading_ = heading_;
+        targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
         logInfo(name_ + ": returned to base");
         break;
 
@@ -280,8 +280,7 @@ bool Vehicle::cancel() {
         position_ = config_.base;
         state_ = VehicleState::Cooldown;
         timer_ = config_.cooldownTime;
-        heading_ = config_.baseHeading + config_.modelHeadingOffset;
-        targetHeading_ = heading_;
+        targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
     } else {
         // A cancelled vehicle may be anywhere, so drive straight home instead
         // of first returning to the stand to pick up the planned lane path.
@@ -298,8 +297,7 @@ void Vehicle::enterLoading() {
     timer_ = config_.loadingTime;
     speed_ = 0.0f;
     position_ = config_.base;
-    heading_ = config_.baseHeading + config_.modelHeadingOffset;
-    targetHeading_ = heading_;
+    targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
     logInfo(name_ + ": at base, loading for " + std::to_string(static_cast<int>(timer_)) +
                         " s");
 }
