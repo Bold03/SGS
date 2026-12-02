@@ -114,7 +114,7 @@ service section chooses which lane to use for each leg.
 | --- | --- | --- |
 | `type` | `loop` | `loop` (closed) or `path` (open, one-way in point order) |
 | `point` | none | `lat,lon`; repeat for every lane point |
-| `speed` | `4.0` | Metres per second while on this lane |
+| `speed` | `4.0` | Metres per second while patrolling this lane in ambient mode |
 
 Example:
 
@@ -141,6 +141,9 @@ route_ambient = apron
 
 If a named lane does not exist, the plugin logs a warning and uses a direct
 path for that leg.
+
+Lane `speed` only controls the ambient patrol. Service legs (to cargo, to stand,
+and return) use the service's `travel_speed`.
 
 ### `[route:<id>]`
 
