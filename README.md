@@ -1,5 +1,7 @@
 # SGS - Scenery Ground Service
 
+[![Build SGS](https://github.com/Bold03/SGS/actions/workflows/build.yml/badge.svg)](https://github.com/Bold03/SGS/actions/workflows/build.yml)
+
 SGS is a standalone X-Plane 11/12 plugin that adds callable ground-service
 vehicles to custom sceneries. The first service type is **cargo / baggage**.
 A vehicle patrols an ambient route, returns to its cargo base when called,
