@@ -1,0 +1,18 @@
+# Build output
+build/
+build-*/
+out/
+package/
+cmake-build-*/
+
+# Downloaded SDK / third-party archives
+third_party/
+
+# Local logs and editor state
+*.log
+*.log.*
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

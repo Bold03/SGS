@@ -1,0 +1,402 @@
+#include "plugin/Vehicle.h"
+
+#include "core/Geo.h"
+#include "plugin/Logger.h"
+
+#include "XPLMGraphics.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace sgs {
+
+namespace {
+
+constexpr double kArrivalMeters = 0.35;
+constexpr double kTurnRateDegPerSec = 90.0;
+
+bool isMoving(VehicleState state) {
+    return state == VehicleState::Ambient || state == VehicleState::ToBase ||
+           state == VehicleState::Dispatch || state == VehicleState::Return;
+}
+
+} // namespace
+
+Vehicle::Vehicle(std::string name) : name_(std::move(name)) {}
+
+Vehicle::~Vehicle() {
+    unloadModel();
+}
+
+void Vehicle::unloadModel() {
+    if (instance_) {
+        XPLMDestroyInstance(instance_);
+        instance_ = nullptr;
+    }
+}
+
+bool Vehicle::configure(const ServiceConfig& config, const std::string& modelPath) {
+    config_ = config;
+    position_ = config_.base;
+    heading_ = config_.baseHeading + config_.modelHeadingOffset;
+    targetHeading_ = heading_;
+    speed_ = config_.ambientSpeed;
+    state_ = VehicleState::Ambient;
+    timer_ = 0.0f;
+
+    setPath(config_.ambientRoute, true);
+
+    XPLMObjectRef object = XPLMLoadObject(modelPath.c_str());
+    if (!object) {
+        logError(name_ + ": failed to load model: " + modelPath);
+        return false;
+    }
+
+    instance_ = XPLMCreateInstance(object, nullptr);
+    XPLMUnloadObject(object); // the instance keeps its own reference
+
+    if (!instance_) {
+        logError(name_ + ": XPLMCreateInstance failed for " + modelPath);
+        return false;
+    }
+
+    logInfo(name_ + ": model loaded: " + modelPath);
+    return true;
+}
+
+void Vehicle::setPath(std::vector<RoutePoint> points, bool loop) {
+    path_ = std::move(points);
+    pathIndex_ = 0;
+    loopPath_ = loop;
+    pathFinished_ = path_.empty();
+}
+
+void Vehicle::update(float dt, XPLMProbeRef probe, double fallbackElevation) {
+    if (dt < 0.0f) {
+        dt = 0.0f;
+    }
+
+    switch (state_) {
+    case VehicleState::Loading:
+        timer_ -= dt;
+        if (timer_ <= 0.0f) {
+            state_ = VehicleState::Dispatch;
+            speed_ = config_.travelSpeed;
+            setPath({config_.stand}, false);
+            targetHeading_ = config_.standHeading + config_.modelHeadingOffset;
+            logInfo(name_ + ": loading complete, driving to stand");
+        }
+        break;
+
+    case VehicleState::Service:
+        timer_ -= dt;
+        if (timer_ <= 0.0f) {
+            enterReturn();
+        }
+        break;
+
+    case VehicleState::Cooldown:
+        timer_ -= dt;
+        if (timer_ <= 0.0f) {
+            state_ = VehicleState::Ambient;
+            speed_ = config_.ambientSpeed;
+            setPath(config_.ambientRoute, true);
+            targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
+            logInfo(name_ + ": cooldown finished, back in ambient service");
+        }
+        break;
+
+    default:
+        break;
+    }
+
+    if (isMoving(state_)) {
+        moveAlongPath(dt);
+        if (pathFinished_) {
+            finishPath();
+        }
+    }
+
+    heading_ = approachHeading(heading_, targetHeading_, kTurnRateDegPerSec * dt);
+    updateInstance(probe, fallbackElevation);
+}
+
+void Vehicle::moveAlongPath(float dt) {
+    if (path_.empty()) {
+        pathFinished_ = true;
+        return;
+    }
+
+    if (path_.size() == 1) {
+        position_ = path_.front();
+        const float stopHeading =
+            state_ == VehicleState::Dispatch ? config_.standHeading : config_.baseHeading;
+        targetHeading_ = stopHeading + config_.modelHeadingOffset;
+        if (!loopPath_) {
+            pathFinished_ = true;
+        }
+        return;
+    }
+
+    double remaining = static_cast<double>(speed_) * static_cast<double>(dt);
+    int guard = 0;
+    while (remaining > 1e-6 && guard++ < 128) {
+        if (pathIndex_ >= path_.size()) {
+            if (loopPath_) {
+                pathIndex_ = 0;
+            } else {
+                pathFinished_ = true;
+                return;
+            }
+        }
+
+        const RoutePoint& target = path_[pathIndex_];
+        const double distance =
+            distanceMeters(position_.lat, position_.lon, target.lat, target.lon);
+
+        if (distance <= kArrivalMeters) {
+            position_ = target;
+            ++pathIndex_;
+            if (pathIndex_ >= path_.size()) {
+                if (loopPath_) {
+                    pathIndex_ = 0;
+                } else {
+                    pathFinished_ = true;
+                    return;
+                }
+            }
+            continue;
+        }
+
+        targetHeading_ =
+            bearingDegrees(position_.lat, position_.lon, target.lat, target.lon) +
+            config_.modelHeadingOffset;
+
+        if (remaining >= distance) {
+            position_ = target;
+            remaining -= distance;
+            ++pathIndex_;
+            if (pathIndex_ >= path_.size()) {
+                if (loopPath_) {
+                    pathIndex_ = 0;
+                } else {
+                    pathFinished_ = true;
+                    return;
+                }
+            }
+        } else {
+            position_ = moveTowards(position_, target, remaining);
+            remaining = 0.0;
+        }
+    }
+}
+
+void Vehicle::finishPath() {
+    switch (state_) {
+    case VehicleState::ToBase:
+        enterLoading();
+        break;
+
+    case VehicleState::Dispatch:
+        state_ = VehicleState::Service;
+        timer_ = config_.serviceTime;
+        position_ = config_.stand;
+        heading_ = config_.standHeading + config_.modelHeadingOffset;
+        targetHeading_ = heading_;
+        logInfo(name_ + ": arrived at stand, servicing");
+        break;
+
+    case VehicleState::Return:
+        state_ = VehicleState::Cooldown;
+        timer_ = config_.cooldownTime;
+        position_ = config_.base;
+        heading_ = config_.baseHeading + config_.modelHeadingOffset;
+        targetHeading_ = heading_;
+        logInfo(name_ + ": returned to base");
+        break;
+
+    default:
+        break;
+    }
+}
+
+bool Vehicle::call() {
+    if (!canCall()) {
+        return false;
+    }
+
+    state_ = VehicleState::ToBase;
+    speed_ = config_.travelSpeed;
+    setPath({config_.base}, false);
+    targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
+
+    const double toBase =
+        distanceMeters(position_.lat, position_.lon, config_.base.lat, config_.base.lon);
+    if (toBase <= kArrivalMeters) {
+        position_ = config_.base;
+        enterLoading();
+    } else {
+        logInfo(name_ + ": called, returning to base");
+    }
+    return true;
+}
+
+bool Vehicle::cancel() {
+    if (!canCancel()) {
+        return false;
+    }
+
+    logInfo(name_ + ": cancelled, returning to base");
+    const double toBase =
+        distanceMeters(position_.lat, position_.lon, config_.base.lat, config_.base.lon);
+    if (toBase <= kArrivalMeters) {
+        position_ = config_.base;
+        state_ = VehicleState::Cooldown;
+        timer_ = config_.cooldownTime;
+        heading_ = config_.baseHeading + config_.modelHeadingOffset;
+        targetHeading_ = heading_;
+    } else {
+        enterReturn();
+    }
+    return true;
+}
+
+void Vehicle::enterLoading() {
+    state_ = VehicleState::Loading;
+    timer_ = config_.loadingTime;
+    speed_ = 0.0f;
+    position_ = config_.base;
+    heading_ = config_.baseHeading + config_.modelHeadingOffset;
+    targetHeading_ = heading_;
+    logInfo(name_ + ": at base, loading for " + std::to_string(static_cast<int>(timer_)) +
+                        " s");
+}
+
+void Vehicle::enterReturn() {
+    state_ = VehicleState::Return;
+    speed_ = config_.travelSpeed;
+    setPath({config_.base}, false);
+    targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
+    logInfo(name_ + ": service complete, returning to base");
+}
+
+bool Vehicle::canCall() const {
+    return state_ == VehicleState::Ambient;
+}
+
+bool Vehicle::canCancel() const {
+    return state_ == VehicleState::ToBase || state_ == VehicleState::Loading ||
+           state_ == VehicleState::Dispatch || state_ == VehicleState::Service ||
+           state_ == VehicleState::Return;
+}
+
+bool Vehicle::isBusy() const {
+    return state_ != VehicleState::Ambient && state_ != VehicleState::Cooldown;
+}
+
+const char* Vehicle::stateLabel() const {
+    switch (state_) {
+    case VehicleState::Ambient:
+        return config_.ambientRoute.size() > 1 ? "Ambient patrol" : "Idle at base";
+    case VehicleState::ToBase:
+        return "Returning to base";
+    case VehicleState::Loading:
+        return "Loading cargo";
+    case VehicleState::Dispatch:
+        return "Driving to stand";
+    case VehicleState::Service:
+        return "Servicing aircraft";
+    case VehicleState::Return:
+        return "Returning to base";
+    case VehicleState::Cooldown:
+        return "Cooldown";
+    }
+    return "Unknown";
+}
+
+double Vehicle::remainingPathMeters() const {
+    if (path_.empty() || pathIndex_ >= path_.size()) {
+        return 0.0;
+    }
+
+    double total = distanceMeters(position_.lat, position_.lon, path_[pathIndex_].lat,
+                                  path_[pathIndex_].lon);
+    for (std::size_t i = pathIndex_ + 1; i < path_.size(); ++i) {
+        total += distanceMeters(path_[i - 1].lat, path_[i - 1].lon, path_[i].lat,
+                                path_[i].lon);
+    }
+    return total;
+}
+
+double Vehicle::legMeters(const RoutePoint& from, const RoutePoint& to) const {
+    return distanceMeters(from.lat, from.lon, to.lat, to.lon);
+}
+
+double Vehicle::etaSeconds() const {
+    const double loadingLeg =
+        legMeters(config_.base, config_.stand) / std::max(0.5f, config_.travelSpeed);
+    const double returnLeg =
+        legMeters(config_.stand, config_.base) / std::max(0.5f, config_.travelSpeed);
+
+    switch (state_) {
+    case VehicleState::Ambient:
+        return 0.0;
+
+    case VehicleState::ToBase:
+        return remainingPathMeters() / std::max(0.5f, config_.travelSpeed) +
+               config_.loadingTime + loadingLeg + config_.serviceTime;
+
+    case VehicleState::Loading:
+        return timer_ + loadingLeg + config_.serviceTime;
+
+    case VehicleState::Dispatch:
+        return remainingPathMeters() / std::max(0.5f, config_.travelSpeed) +
+               config_.serviceTime;
+
+    case VehicleState::Service:
+        return timer_ + returnLeg;
+
+    case VehicleState::Return:
+        return remainingPathMeters() / std::max(0.5f, config_.travelSpeed);
+
+    case VehicleState::Cooldown:
+        return timer_;
+    }
+    return 0.0;
+}
+
+void Vehicle::updateInstance(XPLMProbeRef probe, double fallbackElevation) {
+    if (!instance_) {
+        return;
+    }
+
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    XPLMWorldToLocal(position_.lat, position_.lon, 0.0, &x, &y, &z);
+
+    float ground = static_cast<float>(fallbackElevation);
+    if (probe) {
+        XPLMProbeInfo_t info{};
+        info.structSize = sizeof(info);
+        const float startY = static_cast<float>(fallbackElevation) + 1000.0f;
+        if (XPLMProbeTerrainXYZ(probe, static_cast<float>(x), startY,
+                                static_cast<float>(z), &info) == xplm_ProbeHitTerrain) {
+            ground = info.locationY;
+        }
+    }
+
+    XPLMDrawInfo_t draw{};
+    draw.structSize = sizeof(draw);
+    draw.x = static_cast<float>(x);
+    draw.y = ground + 0.02f;
+    draw.z = static_cast<float>(z);
+    draw.pitch = 0.0f;
+    draw.heading = static_cast<float>(heading_);
+    draw.roll = 0.0f;
+
+    XPLMInstanceSetPosition(instance_, &draw, nullptr);
+}
+
+} // namespace sgs

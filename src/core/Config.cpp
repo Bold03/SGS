@@ -1,0 +1,420 @@
+#include "core/Config.h"
+
+#include "core/IniFile.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace sgs {
+
+namespace {
+
+bool toDouble(const std::string& text, double& out) {
+    try {
+        std::size_t consumed = 0;
+        const double value = std::stod(text, &consumed);
+        if (consumed != text.size() || !std::isfinite(value)) {
+            return false;
+        }
+        out = value;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool toInt(const std::string& text, int& out) {
+    try {
+        std::size_t consumed = 0;
+        const long value = std::stol(text, &consumed);
+        if (consumed != text.size() || value < -1000000L || value > 1000000L) {
+            return false;
+        }
+        out = static_cast<int>(value);
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool toBool(const std::string& text, bool fallback) {
+    const std::string value = toLowerAscii(trim(text));
+    if (value == "1" || value == "true" || value == "yes" || value == "on") {
+        return true;
+    }
+    if (value == "0" || value == "false" || value == "no" || value == "off") {
+        return false;
+    }
+    return fallback;
+}
+
+bool parseLatLon(const std::string& text, RoutePoint& out) {
+    const std::size_t comma = text.find(',');
+    if (comma == std::string::npos) {
+        return false;
+    }
+    double lat = 0.0;
+    double lon = 0.0;
+    if (!toDouble(trim(text.substr(0, comma)), lat) ||
+        !toDouble(trim(text.substr(comma + 1)), lon)) {
+        return false;
+    }
+    if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+        return false;
+    }
+    out.lat = lat;
+    out.lon = lon;
+    return true;
+}
+
+bool readDouble(const IniSection& section, const std::string& key, double fallback,
+                double& out, std::string& error, const std::string& context) {
+    const IniEntry* entry = section.find(key);
+    if (!entry) {
+        out = fallback;
+        return true;
+    }
+    if (!toDouble(entry->value, out)) {
+        error = context + ": invalid number for '" + key + "': " + entry->value;
+        return false;
+    }
+    return true;
+}
+
+bool readInt(const IniSection& section, const std::string& key, int fallback,
+             int& out, std::string& error, const std::string& context) {
+    const IniEntry* entry = section.find(key);
+    if (!entry) {
+        out = fallback;
+        return true;
+    }
+    if (!toInt(entry->value, out)) {
+        error = context + ": invalid integer for '" + key + "': " + entry->value;
+        return false;
+    }
+    return true;
+}
+
+bool readBool(const IniSection& section, const std::string& key, bool fallback, bool& out) {
+    const IniEntry* entry = section.find(key);
+    out = entry ? toBool(entry->value, fallback) : fallback;
+    return true;
+}
+
+std::string readString(const IniSection& section, const std::string& key,
+                       const std::string& fallback) {
+    const IniEntry* entry = section.find(key);
+    return entry ? entry->value : fallback;
+}
+
+bool readPoint(const IniSection& section, const std::string& compactKey,
+               const std::string& latKey, const std::string& lonKey,
+               RoutePoint& out, std::string& error, const std::string& context) {
+    const IniEntry* compact = section.find(compactKey);
+    if (compact) {
+        if (!parseLatLon(compact->value, out)) {
+            error = context + ": invalid '" + compactKey + "' value: " + compact->value +
+                    " (expected lat,lon)";
+            return false;
+        }
+        return true;
+    }
+
+    const IniEntry* latEntry = section.find(latKey);
+    const IniEntry* lonEntry = section.find(lonKey);
+    if (!latEntry && !lonEntry) {
+        error = context + ": missing '" + compactKey + "' (or " + latKey + "/" + lonKey + ")";
+        return false;
+    }
+    if (!latEntry || !lonEntry) {
+        error = context + ": both '" + latKey + "' and '" + lonKey + "' are required";
+        return false;
+    }
+
+    double lat = 0.0;
+    double lon = 0.0;
+    if (!toDouble(latEntry->value, lat) || !toDouble(lonEntry->value, lon)) {
+        error = context + ": invalid latitude/longitude";
+        return false;
+    }
+    if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+        error = context + ": latitude/longitude out of range";
+        return false;
+    }
+    out.lat = lat;
+    out.lon = lon;
+    return true;
+}
+
+void appendRoutePoints(const IniSection& section, std::vector<RoutePoint>& points,
+                       std::string& error, const std::string& context) {
+    for (const auto& entry : section.entries) {
+        if (entry.key != "point") {
+            continue;
+        }
+        RoutePoint point;
+        if (!parseLatLon(entry.value, point)) {
+            error = context + ": invalid route point '" + entry.value +
+                    "' (expected lat,lon)";
+            return;
+        }
+        points.push_back(point);
+    }
+}
+
+} // namespace
+
+bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& error) {
+    error.clear();
+    IniFile ini;
+    std::string iniError;
+    if (!ini.load(path, iniError)) {
+        error = iniError;
+        return false;
+    }
+
+    SceneryConfig config;
+    config.sourcePath =
+        fs::absolute(fs::u8path(path)).lexically_normal().u8string();
+
+    const IniSection* scenery = ini.findSection("scenery");
+    if (scenery) {
+        config.name = readString(*scenery, "name", "");
+        config.icao = readString(*scenery, "icao", "");
+        double radius = 8000.0;
+        if (!readDouble(*scenery, "activation_radius", 8000.0, radius, error, "scenery")) {
+            return false;
+        }
+        if (radius < 50.0) {
+            radius = 50.0;
+        }
+        config.activationRadiusM = static_cast<float>(radius);
+
+        const IniEntry* anchor = scenery->find("anchor");
+        if (anchor) {
+            if (!parseLatLon(anchor->value, config.anchor)) {
+                error = "scenery: invalid anchor '" + anchor->value + "' (expected lat,lon)";
+                return false;
+            }
+            config.hasAnchor = true;
+        } else if (scenery->find("lat") || scenery->find("lon")) {
+            RoutePoint point;
+            if (!readPoint(*scenery, "anchor", "lat", "lon", point, error, "scenery")) {
+                return false;
+            }
+            config.anchor = point;
+            config.hasAnchor = true;
+        }
+    }
+
+    for (const auto& section : ini.sections()) {
+        if (section.name.rfind("service:", 0) != 0) {
+            continue;
+        }
+        const std::string id = section.name.substr(8);
+        if (id.empty()) {
+            error = "Empty service id in section [" + section.name + "]";
+            return false;
+        }
+
+        ServiceConfig service;
+        service.id = id;
+        service.label = readString(section, "label", id);
+        readBool(section, "enabled", true, service.enabled);
+
+        const std::string context = "service:" + id;
+        if (!readPoint(section, "base", "base_lat", "base_lon", service.base, error, context)) {
+            return false;
+        }
+        if (!readPoint(section, "stand", "stand_lat", "stand_lon", service.stand, error, context)) {
+            return false;
+        }
+
+        int vehicleCount = 1;
+        if (!readInt(section, "vehicle_count", 1, vehicleCount, error, context)) {
+            return false;
+        }
+        service.vehicleCount = std::max(1, std::min(16, vehicleCount));
+
+        double number = 0.0;
+        if (!readDouble(section, "base_heading", 0.0, number, error, context)) {
+            return false;
+        }
+        service.baseHeading = static_cast<float>(number);
+
+        if (!readDouble(section, "stand_heading", 0.0, number, error, context)) {
+            return false;
+        }
+        service.standHeading = static_cast<float>(number);
+
+        if (!readDouble(section, "loading_time", 20.0, number, error, context)) {
+            return false;
+        }
+        service.loadingTime = std::max(0.0f, static_cast<float>(number));
+
+        if (!readDouble(section, "service_time", 45.0, number, error, context)) {
+            return false;
+        }
+        service.serviceTime = std::max(0.0f, static_cast<float>(number));
+
+        if (!readDouble(section, "cooldown", 10.0, number, error, context)) {
+            return false;
+        }
+        service.cooldownTime = std::max(0.0f, static_cast<float>(number));
+
+        if (!readDouble(section, "travel_speed", 6.0, number, error, context)) {
+            return false;
+        }
+        service.travelSpeed = static_cast<float>(std::max(0.5, number));
+
+        if (!readDouble(section, "ambient_speed", 4.0, number, error, context)) {
+            return false;
+        }
+        service.ambientSpeed = static_cast<float>(std::max(0.5, number));
+
+        if (!readDouble(section, "model_heading_offset", 0.0, number, error, context)) {
+            return false;
+        }
+        service.modelHeadingOffset = static_cast<float>(number);
+        service.model = readString(section, "model", "assets/vehicles/cargo_truck.obj");
+
+        // Ambient route: prefer [route:<id>], then point entries inside the
+        // service section itself.
+        if (const IniSection* route = ini.findSection("route:" + id)) {
+            appendRoutePoints(*route, service.ambientRoute, error, "route:" + id);
+            if (!error.empty()) {
+                return false;
+            }
+            if (!readDouble(*route, "speed", service.ambientSpeed, number, error,
+                            "route:" + id)) {
+                return false;
+            }
+            service.ambientSpeed = static_cast<float>(std::max(0.5, number));
+        } else {
+            appendRoutePoints(section, service.ambientRoute, error, context);
+            if (!error.empty()) {
+                return false;
+            }
+        }
+
+        if (service.ambientRoute.empty()) {
+            service.ambientRoute.push_back(service.base);
+        }
+
+        config.services.push_back(std::move(service));
+    }
+
+    if (config.services.empty()) {
+        error = "No [service:<id>] sections found";
+        return false;
+    }
+
+    if (!config.hasAnchor) {
+        config.anchor = config.services.front().base;
+        config.hasAnchor = true;
+    }
+    if (config.name.empty()) {
+        config.name = config.icao.empty() ? "SGS Scenery" : config.icao;
+    }
+    if (config.icao.empty()) {
+        config.icao = config.name;
+    }
+
+    out = std::move(config);
+    return true;
+}
+
+std::vector<std::string> findConfigFiles(const std::string& pluginRoot,
+                                         const std::string& systemPath) {
+    std::vector<std::string> files;
+    std::set<std::string> seen;
+
+    const auto addCandidate = [&](const fs::path& candidate) {
+        std::error_code ec;
+        if (!fs::is_regular_file(candidate, ec)) {
+            return;
+        }
+        const std::string absolute =
+            fs::absolute(candidate, ec).lexically_normal().u8string();
+        const std::string key = toLowerAscii(absolute);
+        if (seen.insert(key).second) {
+            files.push_back(absolute);
+        }
+    };
+
+    // Developer configs shipped with the plugin.
+    const fs::path devRoot = fs::u8path(pluginRoot) / "configs";
+    std::error_code ec;
+    if (fs::is_directory(devRoot, ec)) {
+        for (fs::recursive_directory_iterator it(
+                 devRoot, fs::directory_options::skip_permission_denied, ec),
+             end;
+             it != end; it.increment(ec)) {
+            if (ec) {
+                ec.clear();
+                continue;
+            }
+            if (it->is_regular_file(ec) &&
+                toLowerAscii(it->path().filename().string()) == "groundservice.ini") {
+                addCandidate(it->path());
+            }
+        }
+    }
+
+    // Active scenery packs, in scenery_packs.ini order.
+    const fs::path packsPath =
+        fs::u8path(systemPath) / "Custom Scenery" / "scenery_packs.ini";
+    std::ifstream packs(packsPath);
+    if (packs) {
+        std::string line;
+        while (std::getline(packs, line)) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            line = trim(line);
+            if (line.rfind("SCENERY_PACK_DISABLED", 0) == 0) {
+                continue;
+            }
+            if (line.rfind("SCENERY_PACK ", 0) != 0) {
+                continue;
+            }
+
+            const std::string value = trim(line.substr(13));
+            if (value.empty()) {
+                continue;
+            }
+
+            fs::path packPath = fs::u8path(value);
+            if (packPath.is_relative()) {
+                packPath = fs::u8path(systemPath) / packPath;
+            }
+            addCandidate(packPath / "groundservice" / "groundservice.ini");
+            addCandidate(packPath / "GroundService" / "groundservice.ini");
+        }
+    }
+
+    return files;
+}
+
+ConfigLoadResult loadConfigs(const std::string& pluginRoot,
+                             const std::string& systemPath) {
+    ConfigLoadResult result;
+    for (const std::string& file : findConfigFiles(pluginRoot, systemPath)) {
+        SceneryConfig config;
+        std::string error;
+        if (parseConfigFile(file, config, error)) {
+            result.configs.push_back(std::move(config));
+        } else {
+            result.errors.push_back(file + ": " + error);
+        }
+    }
+    return result;
+}
+
+} // namespace sgs

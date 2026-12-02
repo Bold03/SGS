@@ -1,0 +1,71 @@
+#pragma once
+
+#include "core/Geo.h"
+
+#include <string>
+#include <vector>
+
+namespace sgs {
+
+// One callable ground-service type, for example cargo/baggage.
+struct ServiceConfig {
+    std::string id;          // "cargo"
+    std::string label;       // "Cargo / Baggage"
+    bool enabled = true;
+    int vehicleCount = 1;
+
+    // Where the vehicle waits / loads, and where it serves the aircraft.
+    RoutePoint base;
+    float baseHeading = 0.0f;
+    RoutePoint stand;
+    float standHeading = 0.0f;
+
+    // Timing in seconds, speed in metres per second.
+    float loadingTime = 20.0f;
+    float serviceTime = 45.0f;
+    float cooldownTime = 10.0f;
+    float travelSpeed = 6.0f;
+    float ambientSpeed = 4.0f;
+
+    // Closed loop driven while the vehicle is not called. Empty means the
+    // vehicle simply waits at base.
+    std::vector<RoutePoint> ambientRoute;
+
+    // Model path as written in the INI. Relative paths are resolved against
+    // the config folder, then against the plugin folder.
+    std::string model = "assets/vehicles/cargo_truck.obj";
+    float modelHeadingOffset = 0.0f;
+};
+
+struct SceneryConfig {
+    std::string name;
+    std::string icao;
+    std::string sourcePath; // absolute path to groundservice.ini
+
+    // Used to decide whether this config belongs to the current airport.
+    RoutePoint anchor;
+    bool hasAnchor = false;
+    float activationRadiusM = 8000.0f;
+
+    std::vector<ServiceConfig> services;
+};
+
+struct ConfigLoadResult {
+    std::vector<SceneryConfig> configs;
+    std::vector<std::string> errors;
+};
+
+// Parse one groundservice.ini. Returns false and fills `error` on failure.
+bool parseConfigFile(const std::string& path, SceneryConfig& out, std::string& error);
+
+// Find dev configs under <pluginRoot>/configs and active scenery configs from
+// Custom Scenery/scenery_packs.ini. Paths are absolute and de-duplicated.
+std::vector<std::string> findConfigFiles(const std::string& pluginRoot,
+                                         const std::string& systemPath);
+
+// Parse every config returned by findConfigFiles. Bad files are reported in
+// ConfigLoadResult::errors instead of aborting the whole load.
+ConfigLoadResult loadConfigs(const std::string& pluginRoot,
+                             const std::string& systemPath);
+
+} // namespace sgs

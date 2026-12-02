@@ -1,0 +1,242 @@
+#include "core/Config.h"
+#include "core/Geo.h"
+#include "core/IniFile.h"
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int gFailures = 0;
+
+#define CHECK(condition)                                                           \
+    do {                                                                           \
+        if (!(condition)) {                                                        \
+            std::cerr << "FAIL " << __FILE__ << ':' << __LINE__ << ": "            \
+                      << #condition << '\n';                                       \
+            ++gFailures;                                                           \
+        }                                                                          \
+    } while (false)
+
+#define CHECK_NEAR(actual, expected, tolerance)                                    \
+    do {                                                                           \
+        const double checkActual = static_cast<double>(actual);                    \
+        const double checkExpected = static_cast<double>(expected);                \
+        if (std::fabs(checkActual - checkExpected) > (tolerance)) {                \
+            std::cerr << "FAIL " << __FILE__ << ':' << __LINE__ << ": expected "   \
+                      << checkExpected << ", got " << checkActual << '\n';         \
+            ++gFailures;                                                           \
+        }                                                                          \
+    } while (false)
+
+const char* kValidConfig = R"ini(
+; SGS test scenery
+[scenery]
+name = WAFO
+icao = WAFO
+anchor = -2.203148085, 121.664925159
+activation_radius = 5000
+
+[service:cargo]
+enabled = 1
+label = Cargo / Baggage
+vehicle_count = 2
+base = -2.20360, 121.66490
+base_heading = 90
+stand = -2.20290, 121.66510
+stand_heading = 270
+loading_time = 20
+service_time = 45
+cooldown = 15
+travel_speed = 6.5
+ambient_speed = 4.5
+model = assets/vehicles/cargo_truck.obj
+model_heading_offset = 0
+
+[route:cargo]
+point = -2.20360, 121.66490
+point = -2.20360, 121.66530
+point = -2.20320, 121.66530
+speed = 4.5
+)ini";
+
+void writeFile(const fs::path& path, const std::string& contents) {
+    fs::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    output << contents;
+}
+
+void testIniFile(const fs::path& temp) {
+    const fs::path path = temp / "ini_test.ini";
+    writeFile(path, "\xEF\xBB\xBF; comment\n"
+                    "[SCENERY]\n"
+                    "Name = WAFO ; inline comment\n"
+                    "point = 1,2\n"
+                    "point = 3,4\n"
+                    "  quoted = \"a ; b\"  \n");
+
+    sgs::IniFile ini;
+    std::string error;
+    CHECK(ini.load(path.u8string(), error));
+    CHECK(error.empty());
+    CHECK(ini.get("scenery", "name") == "WAFO");
+    CHECK(ini.get("Scenery", "NAME") == "WAFO");
+    const auto points = ini.getAll("scenery", "point");
+    CHECK(points.size() == 2);
+    CHECK(points[0] == "1,2");
+    CHECK(points[1] == "3,4");
+    CHECK(ini.get("scenery", "quoted") == "\"a ; b\"");
+
+    const fs::path malformed = temp / "malformed.ini";
+    writeFile(malformed, "[scenery\nname = x\n");
+    sgs::IniFile bad;
+    CHECK(!bad.load(malformed.u8string(), error));
+    CHECK(!error.empty());
+}
+
+void testGeo() {
+    CHECK_NEAR(sgs::distanceMeters(0.0, 0.0, 0.0, 0.001), 111.19, 0.5);
+    CHECK_NEAR(sgs::bearingDegrees(0.0, 0.0, 1.0, 0.0), 0.0, 0.01);
+    CHECK_NEAR(sgs::bearingDegrees(0.0, 0.0, 0.0, 1.0), 90.0, 0.01);
+
+    const sgs::RoutePoint from{0.0, 0.0};
+    const sgs::RoutePoint to{0.0, 0.002};
+    const sgs::RoutePoint half = sgs::moveTowards(from, to, 111.19);
+    CHECK_NEAR(half.lon, 0.001, 0.00002);
+
+    CHECK_NEAR(sgs::approachHeading(350.0, 10.0, 5.0), 355.0, 0.01);
+    CHECK_NEAR(sgs::approachHeading(10.0, 350.0, 5.0), 5.0, 0.01);
+    CHECK_NEAR(sgs::normalizeHeading(-10.0), 350.0, 0.01);
+}
+
+void testConfig(const fs::path& temp) {
+    const fs::path path = temp / "groundservice.ini";
+    writeFile(path, kValidConfig);
+
+    sgs::SceneryConfig config;
+    std::string error;
+    CHECK(sgs::parseConfigFile(path.u8string(), config, error));
+    CHECK(error.empty());
+
+    CHECK(config.name == "WAFO");
+    CHECK(config.icao == "WAFO");
+    CHECK(config.hasAnchor);
+    CHECK_NEAR(config.anchor.lat, -2.203148085, 1e-9);
+    CHECK_NEAR(config.anchor.lon, 121.664925159, 1e-9);
+    CHECK_NEAR(config.activationRadiusM, 5000.0, 0.01);
+
+    CHECK(config.services.size() == 1);
+    const sgs::ServiceConfig& cargo = config.services.front();
+    CHECK(cargo.id == "cargo");
+    CHECK(cargo.label == "Cargo / Baggage");
+    CHECK(cargo.vehicleCount == 2);
+    CHECK_NEAR(cargo.base.lat, -2.20360, 1e-9);
+    CHECK_NEAR(cargo.base.lon, 121.66490, 1e-9);
+    CHECK_NEAR(cargo.stand.lat, -2.20290, 1e-9);
+    CHECK_NEAR(cargo.stand.lon, 121.66510, 1e-9);
+    CHECK_NEAR(cargo.loadingTime, 20.0, 0.01);
+    CHECK_NEAR(cargo.serviceTime, 45.0, 0.01);
+    CHECK_NEAR(cargo.cooldownTime, 15.0, 0.01);
+    CHECK_NEAR(cargo.travelSpeed, 6.5, 0.01);
+    CHECK_NEAR(cargo.ambientSpeed, 4.5, 0.01);
+    CHECK(cargo.ambientRoute.size() == 3);
+
+    const fs::path missingStand = temp / "missing_stand.ini";
+    writeFile(missingStand, "[service:cargo]\nbase = 1,2\n");
+    sgs::SceneryConfig invalid;
+    CHECK(!sgs::parseConfigFile(missingStand.u8string(), invalid, error));
+    CHECK(!error.empty());
+
+    const fs::path malformedNumber = temp / "malformed_number.ini";
+    writeFile(malformedNumber,
+              "[service:cargo]\nbase = 1,2\nstand = 1,3\nloading_time = soon\n");
+    CHECK(!sgs::parseConfigFile(malformedNumber.u8string(), invalid, error));
+}
+
+void testRepositoryConfigs() {
+#ifdef SGS_SOURCE_DIR
+    const fs::path root = fs::u8path(SGS_SOURCE_DIR);
+    const fs::path configs[] = {
+        root / "configs" / "dev" / "wafo" / "groundservice.ini",
+        root / "sample_scenery" / "WAFO" / "groundservice" / "groundservice.ini",
+    };
+
+    for (const fs::path& path : configs) {
+        CHECK(fs::is_regular_file(path));
+        sgs::SceneryConfig config;
+        std::string error;
+        CHECK(sgs::parseConfigFile(path.u8string(), config, error));
+        if (!error.empty()) {
+            std::cerr << "Config error for " << path.u8string() << ": " << error << '\n';
+        }
+        CHECK(config.name.rfind("WAFO", 0) == 0);
+        CHECK(config.services.size() == 1);
+        CHECK(config.services.front().id == "cargo");
+        CHECK(config.services.front().ambientRoute.size() == 4);
+    }
+
+    const fs::path model =
+        root / "assets" / "vehicles" / "cargo_truck.obj";
+    CHECK(fs::is_regular_file(model));
+    CHECK(fs::is_regular_file(model.parent_path() / "cargo_truck.png"));
+#endif
+}
+
+void testConfigDiscovery(const fs::path& temp) {
+    const fs::path system = temp / "X-Plane";
+    const fs::path pack = system / "Custom Scenery" / "TestPack";
+    writeFile(system / "Custom Scenery" / "scenery_packs.ini",
+              "I\n1000 Version\nSCENERY\n"
+              "SCENERY_PACK Custom Scenery/TestPack/\n"
+              "SCENERY_PACK_DISABLED Custom Scenery/Disabled/\n");
+    writeFile(pack / "groundservice" / "groundservice.ini", kValidConfig);
+    writeFile(system / "Custom Scenery" / "Disabled" / "groundservice" /
+                  "groundservice.ini",
+              kValidConfig);
+
+    const fs::path pluginRoot = temp / "SGS";
+    writeFile(pluginRoot / "configs" / "dev" / "groundservice.ini", kValidConfig);
+
+    const auto files = sgs::findConfigFiles(pluginRoot.u8string(), system.u8string());
+    CHECK(files.size() == 2);
+
+    const sgs::ConfigLoadResult loaded =
+        sgs::loadConfigs(pluginRoot.u8string(), system.u8string());
+    CHECK(loaded.configs.size() == 2);
+    CHECK(loaded.errors.empty());
+
+    for (const auto& config : loaded.configs) {
+        CHECK(fs::path(config.sourcePath).is_absolute());
+        CHECK(config.services.size() == 1);
+    }
+}
+
+} // namespace
+
+int main() {
+    const fs::path temp =
+        fs::temp_directory_path() / "sgs_core_tests";
+    std::error_code ec;
+    fs::remove_all(temp, ec);
+    fs::create_directories(temp, ec);
+
+    testIniFile(temp);
+    testGeo();
+    testConfig(temp);
+    testRepositoryConfigs();
+    testConfigDiscovery(temp);
+
+    fs::remove_all(temp, ec);
+
+    if (gFailures == 0) {
+        std::cout << "All SGS core tests passed\n";
+        return 0;
+    }
+    std::cerr << gFailures << " SGS core test(s) failed\n";
+    return 1;
+}

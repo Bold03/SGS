@@ -1,0 +1,80 @@
+#pragma once
+
+#include "core/Config.h"
+
+#include "XPLMInstance.h"
+#include "XPLMScenery.h"
+
+#include <string>
+#include <vector>
+
+namespace sgs {
+
+enum class VehicleState {
+    Ambient,
+    ToBase,
+    Loading,
+    Dispatch,
+    Service,
+    Return,
+    Cooldown,
+};
+
+class Vehicle {
+public:
+    explicit Vehicle(std::string name);
+    ~Vehicle();
+
+    Vehicle(const Vehicle&) = delete;
+    Vehicle& operator=(const Vehicle&) = delete;
+
+    // Loads the OBJ, creates an instance and starts the ambient route.
+    bool configure(const ServiceConfig& config, const std::string& modelPath);
+
+    void update(float dt, XPLMProbeRef probe, double fallbackElevation);
+
+    // Returns true when the request was accepted.
+    bool call();
+    bool cancel();
+
+    bool canCall() const;
+    bool canCancel() const;
+    bool isBusy() const;
+
+    VehicleState state() const { return state_; }
+    const char* stateLabel() const;
+    double etaSeconds() const;
+
+    const std::string& name() const { return name_; }
+    const ServiceConfig& config() const { return config_; }
+
+private:
+    void setPath(std::vector<RoutePoint> points, bool loop);
+    void moveAlongPath(float dt);
+    void finishPath();
+    void updateInstance(XPLMProbeRef probe, double fallbackElevation);
+    double remainingPathMeters() const;
+    double legMeters(const RoutePoint& from, const RoutePoint& to) const;
+    void enterLoading();
+    void enterReturn();
+    void unloadModel();
+
+    std::string name_;
+    ServiceConfig config_;
+
+    VehicleState state_ = VehicleState::Ambient;
+    RoutePoint position_;
+    double heading_ = 0.0;
+    double targetHeading_ = 0.0;
+    float speed_ = 4.0f;
+    float timer_ = 0.0f;
+
+    std::vector<RoutePoint> path_;
+    std::size_t pathIndex_ = 0;
+    bool loopPath_ = false;
+    bool pathFinished_ = false;
+
+    XPLMInstanceRef instance_ = nullptr;
+};
+
+} // namespace sgs

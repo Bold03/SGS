@@ -1,0 +1,79 @@
+name: Build SGS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win_x64
+          - os: ubuntu-22.04
+            platform: lin_x64
+          - os: macos-14
+            platform: mac_x64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download X-Plane SDK 4.3.0
+        shell: bash
+        run: |
+          curl -L --retry 3 -o sdk.zip \
+            https://developer.x-plane.com/wp-content/plugins/code-sample-generation/sdk_zip_files/XPSDK430.zip
+          unzip -q sdk.zip -d sdk
+
+      - name: Configure
+        shell: bash
+        run: |
+          EXTRA=()
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            EXTRA+=("-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64")
+          fi
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DXPLANE_SDK_ROOT="$PWD/sdk/SDK" \
+            "${EXTRA[@]}"
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Stage package
+        shell: bash
+        run: |
+          mkdir -p "package/SGS/${{ matrix.platform }}"
+          mkdir -p package/SGS/assets/vehicles
+          mkdir -p package/SGS/configs/dev/wafo
+          mkdir -p package/SGS/docs
+          mkdir -p package/SGS/sample_scenery
+
+          FILE=$(find build -name 'SGS.xpl' | head -n 1)
+          test -n "$FILE"
+          cp "$FILE" "package/SGS/${{ matrix.platform }}/SGS.xpl"
+
+          cp assets/vehicles/* package/SGS/assets/vehicles/
+          cp configs/dev/wafo/groundservice.ini package/SGS/configs/dev/wafo/
+          cp docs/AUTHORING.md package/SGS/docs/
+          cp -r sample_scenery/* package/SGS/sample_scenery/
+          cp README.md package/SGS/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SGS-${{ matrix.platform }}
+          path: package/SGS
+          if-no-files-found: error
