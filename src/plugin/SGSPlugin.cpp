@@ -501,7 +501,10 @@ void SGSPlugin::callService() {
 
     const double latitude = latitudeRef_ ? XPLMGetDatad(latitudeRef_) : 0.0;
     const double longitude = longitudeRef_ ? XPLMGetDatad(longitudeRef_) : 0.0;
-    const double aircraftHeading = headingRef_ ? XPLMGetDatad(headingRef_) : 0.0;
+    // sim/flightmodel/position/true_psi is a float dataref; XPLMGetDatad would
+    // read the wrong bytes and return 0.
+    const double aircraftHeading =
+        headingRef_ ? static_cast<double>(XPLMGetDataf(headingRef_)) : 0.0;
     const bool haveAircraft = latitudeRef_ && longitudeRef_ &&
                               (std::fabs(latitude) > 1e-6 || std::fabs(longitude) > 1e-6);
 
