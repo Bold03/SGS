@@ -16,16 +16,29 @@ namespace {
 
 constexpr double kArrivalMeters = 0.35;
 // Gentler rotation reads as a smooth turn instead of a snap.
-constexpr double kTurnRateDegPerSec = 60.0;
+constexpr double kTurnRateDegPerSec = 45.0;
 // Ground vehicles slow down for the final parking manoeuvre. At this speed the
 // aligned approach has enough time to finish turning before the vehicle stops.
 constexpr float kParkingSpeed = 2.5f;
 constexpr float kManeuverSpeed = 4.0f;
 constexpr double kParkingSlowZone = 2.0;
+// Speed ramps (m/s^2): no instant jumps, smooth pull-away and braking.
+constexpr float kAccel = 2.0f;
+constexpr float kDecel = 2.5f;
 
 bool isMoving(VehicleState state) {
     return state == VehicleState::Ambient || state == VehicleState::ToBase ||
            state == VehicleState::Dispatch || state == VehicleState::Return;
+}
+
+float approachFloat(float current, float target, float maxDelta) {
+    if (maxDelta <= 0.0f) {
+        return current;
+    }
+    if (current < target) {
+        return std::min(target, current + maxDelta);
+    }
+    return std::max(target, current - maxDelta);
 }
 
 } // namespace
@@ -94,6 +107,7 @@ void Vehicle::setPath(std::vector<RoutePoint> points, bool loop) {
     pathIndex_ = 0;
     loopPath_ = loop;
     pathFinished_ = path_.empty();
+    movingSpeed_ = 0.0f;
 }
 
 void Vehicle::update(float dt, XPLMProbeRef probe, double fallbackElevation) {
@@ -167,28 +181,34 @@ void Vehicle::moveAlongPath(float dt) {
         return;
     }
 
-    double remaining = static_cast<double>(speed_) * static_cast<double>(dt);
+    // Smooth speed profile: ramp up/down toward `speed_`, slower through the
+    // curved parking manoeuvre and slower still on the final straight.
+    float maxSpeed = speed_;
+    if (maxSpeed < 0.0f) {
+        maxSpeed = 0.0f;
+    }
+    float desiredSpeed = maxSpeed;
     if (state_ == VehicleState::Dispatch || state_ == VehicleState::ToBase ||
         state_ == VehicleState::Return) {
         const double toEnd = remainingPathMeters();
-        // Slower through the curved parking manoeuvre, slower still on the
-        // final straight. Helps turns finish smoothly before stopping.
         const double parkingZone =
             static_cast<double>(config_.approachDistance) + kParkingSlowZone;
         const double maneuverZone =
             parkingZone + static_cast<double>(config_.maneuverDistance);
         if (toEnd <= parkingZone) {
-            remaining = std::min(
-                remaining,
-                static_cast<double>(std::min(speed_, kParkingSpeed)) *
-                    static_cast<double>(dt));
+            desiredSpeed = std::min(desiredSpeed, kParkingSpeed);
         } else if (toEnd <= maneuverZone) {
-            remaining = std::min(
-                remaining,
-                static_cast<double>(std::min(speed_, kManeuverSpeed)) *
-                    static_cast<double>(dt));
+            desiredSpeed = std::min(desiredSpeed, kManeuverSpeed);
         }
     }
+
+    const float ramp = (desiredSpeed > movingSpeed_) ? kAccel : kDecel;
+    movingSpeed_ = approachFloat(movingSpeed_, desiredSpeed, ramp * dt);
+    if (movingSpeed_ < 0.0f) {
+        movingSpeed_ = 0.0f;
+    }
+
+    double remaining = static_cast<double>(movingSpeed_) * static_cast<double>(dt);
     int guard = 0;
     while (remaining > 1e-6 && guard++ < 128) {
         if (pathIndex_ >= path_.size()) {
@@ -250,6 +270,7 @@ void Vehicle::finishPath() {
     case VehicleState::Dispatch:
         state_ = VehicleState::Service;
         timer_ = config_.serviceTime;
+        movingSpeed_ = 0.0f;
         position_ = servicePoint_;
         // Turn toward the service heading at the normal turn rate instead of
         // snapping; the straight-in approach makes this almost imperceptible.
@@ -323,6 +344,7 @@ void Vehicle::enterLoading() {
     state_ = VehicleState::Loading;
     timer_ = config_.loadingTime;
     speed_ = 0.0f;
+    movingSpeed_ = 0.0f;
     position_ = config_.base;
     targetHeading_ = config_.baseHeading + config_.modelHeadingOffset;
     logInfo(name_ + ": at base, loading for " + std::to_string(static_cast<int>(timer_)) +

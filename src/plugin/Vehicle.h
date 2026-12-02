@@ -87,7 +87,8 @@ private:
     float serviceHeading_ = 0.0f;
     double heading_ = 0.0;
     double targetHeading_ = 0.0;
-    float speed_ = 4.0f;
+    float speed_ = 4.0f;     // target speed for the current state
+    float movingSpeed_ = 0.0f; // smoothed actual speed (accel/decel ramps)
     float timer_ = 0.0f;
 
     std::vector<RoutePoint> path_;
